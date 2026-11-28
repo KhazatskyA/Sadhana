@@ -1,0 +1,56 @@
+package dev.sadhana.sadhana
+
+import android.test.InstrumentationTestCase
+
+@Suppress("DEPRECATION")
+class PracticeTimerTest : InstrumentationTestCase() {
+    private var elapsedRealtime = 10_000L
+    private var boot = 1
+    private fun timer() = PracticeTimer(
+        instrumentation.targetContext, { elapsedRealtime }, { boot }, "test_practice_timer"
+    )
+
+    override fun setUp() {
+        super.setUp()
+        timer().clear()
+    }
+
+    override fun tearDown() {
+        timer().clear()
+        super.tearDown()
+    }
+
+    fun testSleepAndRecreationKeepEntireMeasurement() {
+        val original = timer()
+        original.start("lesson_4", elapsedRealtime)
+        elapsedRealtime += 5_000
+        assertEquals(5L, original.elapsed())
+        // No callbacks during two hours of sleep. A new instance reads persisted start.
+        elapsedRealtime += 2 * 60 * 60 * 1_000L
+        val restored = timer()
+        assertEquals("lesson_4", restored.session()!!["practiceId"])
+        assertEquals(7_205L, restored.elapsed())
+        elapsedRealtime += 2_999
+        assertEquals(7_207L, restored.elapsed())
+        restored.clear()
+        assertNull(timer().session())
+    }
+
+    fun testRebootDiscardsTimestampEvenIfNewUptimeIsGreater() {
+        timer().start("lesson_4", elapsedRealtime)
+        boot++
+        elapsedRealtime += 50_000
+        assertNull(timer().session())
+    }
+
+    fun testSecondStartCannotReplaceActiveMeasurement() {
+        timer().start("lesson_4", elapsedRealtime)
+        elapsedRealtime += 30_000
+        try {
+            timer().start("kirtan", elapsedRealtime)
+            fail("Active start must not be overwritten")
+        } catch (_: IllegalStateException) {
+            assertEquals(30L, timer().elapsed())
+        }
+    }
+}

@@ -1,0 +1,390 @@
+import 'dart:math' as math;
+
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+
+import 'ui.dart';
+
+int _fractionDigits(num value) {
+  final parts = value.toString().split('e');
+  final point = parts.first.indexOf('.');
+  final digits = point < 0 ? 0 : parts.first.length - point - 1;
+  return math.max(0, digits - (parts.length == 1 ? 0 : int.parse(parts.last)));
+}
+
+/// A keyboard-free field with a wheel picker and an explicit commit action.
+class NumberPickerField extends StatelessWidget {
+  const NumberPickerField({
+    required this.label,
+    required this.value,
+    required this.onChanged,
+    this.suffix,
+    this.minimum = 0,
+    this.maximum,
+    this.decimalPlaces = 0,
+    this.optional = false,
+    this.enabled = true,
+    super.key,
+  }) : assert(decimalPlaces == 0 || decimalPlaces == 1),
+       assert(decimalPlaces == 0 || (minimum == 0 && maximum == 10.9)),
+       _twoDigits = false;
+
+  const NumberPickerField.twoDigits({
+    required this.label,
+    required this.value,
+    required this.onChanged,
+    this.enabled = true,
+    super.key,
+  }) : minimum = 0,
+       maximum = 99,
+       suffix = null,
+       decimalPlaces = 0,
+       optional = false,
+       _twoDigits = true;
+
+  final String label;
+  final num? value;
+  final ValueChanged<num?> onChanged;
+  final String? suffix;
+  final int minimum;
+  final num? maximum;
+  final int decimalPlaces;
+  final bool optional;
+  final bool enabled;
+  final bool _twoDigits;
+
+  Future<void> _open(BuildContext context) async {
+    FocusScope.of(context).unfocus();
+    final result = await showModalBottomSheet<_PickedNumber>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (_) =>
+          SafeArea(top: false, child: _NumberPickerSheet(field: this)),
+    );
+    if (result != null && context.mounted) onChanged(result.value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = value == null
+        ? context.textFor('Не указано', 'Not set')
+        : context.number(
+            value!,
+            decimals: math.max(decimalPlaces, _fractionDigits(value!)),
+          );
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: label,
+      value: text,
+      child: InkWell(
+        onTap: enabled ? () => _open(context) : null,
+        borderRadius: BorderRadius.circular(16),
+        child: InputDecorator(
+          decoration: InputDecoration(
+            labelText: label,
+            suffixText: suffix,
+            suffixIcon: const Icon(Icons.unfold_more_rounded),
+            enabled: enabled,
+          ),
+          child: Text(text),
+        ),
+      ),
+    );
+  }
+}
+
+class _PickedNumber {
+  const _PickedNumber(this.value);
+  final num? value;
+}
+
+class _NumberPickerSheet extends StatefulWidget {
+  const _NumberPickerSheet({required this.field});
+  final NumberPickerField field;
+
+  @override
+  State<_NumberPickerSheet> createState() => _NumberPickerSheetState();
+}
+
+class _NumberPickerSheetState extends State<_NumberPickerSheet> {
+  NumberPickerField get field => widget.field;
+  final _controllers = <String, FixedExtentScrollController>{};
+  late final bool _small =
+      !field._twoDigits &&
+      field.decimalPlaces == 0 &&
+      field.maximum != null &&
+      field.maximum! <= 99;
+  late num _selected = field.value ?? field.minimum;
+  late final List<int> _whole;
+  bool get _decimal => field.decimalPlaces == 1;
+  late int _tenths;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_decimal) {
+      // Normalize only the draft. Cancel keeps the original saved value.
+      _tenths = (_selected * 10).round().clamp(0, 109);
+      _selected = _tenths / 10;
+      _whole = [];
+      return;
+    }
+    if (field._twoDigits) _selected = _selected.clamp(0, 99);
+    final whole = _selected.toInt().toString();
+    final width = math.min(
+      field.maximum?.floor().toString().length ?? math.max(2, whole.length),
+      math.max(2, whole.length),
+    );
+    _whole = whole.padLeft(width, '0').split('').map(int.parse).toList();
+  }
+
+  @override
+  void dispose() {
+    for (final controller in _controllers.values) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  void _updateDigits() => _selected = int.parse(_whole.join());
+
+  void _updateDecimal(int whole, int fraction) {
+    _tenths = whole * 10 + fraction;
+    _selected = _tenths / 10;
+  }
+
+  Widget _wheel(
+    String id,
+    int initial,
+    int count,
+    ValueChanged<int> change, {
+    double? width,
+  }) {
+    final controller = _controllers.putIfAbsent(
+      id,
+      () => FixedExtentScrollController(initialItem: initial),
+    );
+    final theme = Theme.of(context);
+    final twoDigits = field._twoDigits;
+    return SizedBox(
+      key: ValueKey('wheel-$id'),
+      width: width ?? (_small ? 120 : 44),
+      height: twoDigits ? 168 : 132,
+      child: CupertinoPicker.builder(
+        key: ValueKey(id),
+        scrollController: controller,
+        itemExtent: twoDigits ? 56 : 40,
+        selectionOverlay: twoDigits
+            ? null
+            : const CupertinoPickerDefaultSelectionOverlay(),
+        childCount: count,
+        onSelectedItemChanged: (index) => setState(() => change(index)),
+        itemBuilder: (context, index) {
+          final digit = Text(
+            '${_small ? index + field.minimum : index}',
+            style: twoDigits
+                ? theme.textTheme.displaySmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  )
+                : theme.textTheme.titleLarge,
+          );
+          return Center(
+            child: twoDigits
+                ? FittedBox(fit: BoxFit.scaleDown, child: digit)
+                : digit,
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _digits(List<int> digits, String prefix) => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < digits.length; i++)
+          _wheel('$prefix-${digits.length - i}', digits[i], 10, (value) {
+            digits[i] = value;
+            _updateDigits();
+          }),
+      ],
+    ),
+  );
+
+  Widget _twoDigitWheels(BuildContext context) => SizedBox(
+    width: 184,
+    child: Stack(
+      alignment: Alignment.center,
+      children: [
+        Container(
+          height: 56,
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.primaryContainer,
+            borderRadius: BorderRadius.circular(16),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Row(
+            children: [
+              for (final (index, label) in [
+                (0, context.textFor('Десятки', 'Tens')),
+                (1, context.textFor('Единицы', 'Ones')),
+              ])
+                Expanded(
+                  child: Semantics(
+                    label: label,
+                    child: _wheel('whole-${2 - index}', _whole[index], 10, (
+                      value,
+                    ) {
+                      _whole[index] = value;
+                      _updateDigits();
+                    }),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final valid =
+        _selected.isFinite &&
+        _selected >= field.minimum &&
+        (field.maximum == null || _selected <= field.maximum!);
+    final canAddDigit =
+        field.maximum == null ||
+        _whole.length < field.maximum!.floor().toString().length;
+    const durationButtonStyle = ButtonStyle(
+      minimumSize: WidgetStatePropertyAll(Size(0, 48)),
+      padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 12)),
+    );
+    final actionStyle = field._twoDigits ? durationButtonStyle : null;
+    final cancel = TextButton(
+      style: actionStyle,
+      onPressed: () => Navigator.pop(context),
+      child: Text(context.textFor('Отмена', 'Cancel')),
+    );
+    final done = FilledButton(
+      style: actionStyle,
+      onPressed: valid
+          ? () => Navigator.pop(context, _PickedNumber(_selected))
+          : null,
+      child: Text(context.textFor('Готово', 'Done')),
+    );
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(field.label, style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 8),
+          if (!field._twoDigits) ...[
+            Text(context.textFor('Прокрутите для выбора', 'Scroll to choose')),
+            const SizedBox(height: 8),
+            Text(
+              '${_decimal ? _selected.toStringAsFixed(1).replaceFirst('.', ',') : context.number(_selected, decimals: 0)}'
+              '${field.suffix == null ? '' : ' ${field.suffix}'}',
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+          ],
+          if (field._twoDigits)
+            _twoDigitWheels(context)
+          else if (_decimal)
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Semantics(
+                  label: context.textFor('Целая часть', 'Whole number'),
+                  child: _wheel(
+                    'decimal-whole',
+                    _tenths ~/ 10,
+                    11,
+                    (value) => _updateDecimal(value, _tenths % 10),
+                    width: 104,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Text(
+                    ',',
+                    style: Theme.of(context).textTheme.headlineMedium,
+                  ),
+                ),
+                Semantics(
+                  label: context.textFor('Десятые', 'Tenths'),
+                  child: _wheel(
+                    'decimal-fraction',
+                    _tenths % 10,
+                    10,
+                    (value) => _updateDecimal(_tenths ~/ 10, value),
+                    width: 80,
+                  ),
+                ),
+              ],
+            )
+          else if (_small)
+            _wheel(
+              'value',
+              _selected.toInt() - field.minimum,
+              field.maximum!.toInt() - field.minimum + 1,
+              (value) => _selected = value + field.minimum,
+            )
+          else ...[
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(context.textFor('Целая часть', 'Whole number')),
+                if (canAddDigit)
+                  IconButton(
+                    tooltip: context.textFor('Добавить разряд', 'Add digit'),
+                    onPressed: () => setState(() => _whole.insert(0, 0)),
+                    icon: const Icon(Icons.add_circle_outline_rounded),
+                  ),
+              ],
+            ),
+            _digits(_whole, 'whole'),
+          ],
+          if (!valid)
+            Text(
+              '${context.textFor('Допустимо', 'Allowed')}: '
+              '${field.maximum == null ? '≥ ${field.minimum}' : '${field.minimum}–${context.number(field.maximum!)}'}',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          const SizedBox(height: 8),
+          if (field._twoDigits)
+            Row(
+              spacing: 12,
+              children: [
+                Expanded(child: cancel),
+                Expanded(child: done),
+              ],
+            )
+          else
+            OverflowBar(
+              alignment: MainAxisAlignment.end,
+              spacing: 8,
+              children: [
+                if (field.optional)
+                  TextButton(
+                    onPressed: () =>
+                        Navigator.pop(context, const _PickedNumber(null)),
+                    child: Text(context.textFor('Очистить', 'Clear')),
+                  ),
+                cancel,
+                done,
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}

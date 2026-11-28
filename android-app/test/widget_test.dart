@@ -1,0 +1,613 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sadhana/diary.dart';
+import 'package:sadhana/diary_editor.dart';
+import 'package:sadhana/main.dart';
+import 'package:sadhana/number_picker.dart';
+import 'package:sadhana/ui.dart';
+
+import 'picker_helpers.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'comparison includes zero ratings and treats missing duration as missing',
+    () {
+      DiaryEntry entry(String day, int rating, int? duration) => DiaryEntry({
+        'id': rating,
+        'practice_id': 'kirtan',
+        'day': day,
+        'saved_at': 0,
+        'offset_minutes': 0,
+        'rating': rating,
+        'duration_seconds': duration,
+      });
+
+      final week = ComparisonPeriod(
+        DateTime.utc(2026, 11, 11),
+        DateTime.utc(2026, 11, 17),
+      );
+      final stats = PeriodStats.from(
+        week.select([
+          entry('2026-11-10', 9, 70),
+          entry('2026-11-11', 0, null),
+          entry('2026-11-17', 8, 31),
+          entry('2026-11-18', 2, 100),
+        ]),
+      );
+      expect(stats.count, 2);
+      expect(stats.average, 4);
+      expect(stats.minutes, 1);
+      expect(stats.distance, isNull);
+      expect(PeriodStats.from([]).average, isNull);
+    },
+  );
+
+  testWidgets('catalog selection, localized entry and today editing', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(412, 892);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    const channel = MethodChannel('dev.sadhana.diary/database');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final today = dayKey(calendarDay(DateTime.now()));
+    final active = <String>[];
+    final rows = <Map<Object?, Object?>>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'preferences':
+          return {'active': active, 'language': 'en', 'interval': 30};
+        case 'setActive':
+          active.add(call.arguments['id'] as String);
+          return null;
+        case 'setLanguage':
+          return null;
+        case 'days':
+          return [
+            if (rows.isNotEmpty) {'day': today, 'count': rows.length},
+          ];
+        case 'entries':
+          final first = call.arguments['first'] as String;
+          final last = call.arguments['last'] as String;
+          return rows.where((row) {
+            final day = row['day'] as String;
+            return day.compareTo(first) >= 0 && day.compareTo(last) <= 0;
+          }).toList();
+        case 'practiceEntries':
+          return rows
+              .where((row) => row['practice_id'] == call.arguments['id'])
+              .toList();
+        case 'save':
+          final values = Map<Object?, Object?>.from(call.arguments as Map);
+          final id = values['id'] as int?;
+          if (id == null) {
+            rows.add({
+              ...values,
+              'id': rows.length + 1,
+              'day': today,
+              'saved_at': DateTime.now().millisecondsSinceEpoch,
+              'offset_minutes': DateTime.now().timeZoneOffset.inMinutes,
+              'measured': values['measured'] == true ? 1 : 0,
+            });
+          } else {
+            rows.firstWhere((row) => row['id'] == id)['rating'] =
+                values['rating'];
+          }
+          return null;
+        case 'delete':
+          rows.removeWhere((row) => row['id'] == call.arguments['id']);
+          return null;
+      }
+      throw UnimplementedError(call.method);
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    const timerChannel = MethodChannel('dev.sadhana.diary/timer');
+    messenger.setMockMethodCallHandler(timerChannel, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(timerChannel, null));
+
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tester.pumpWidget(const SadhanaApp());
+    await tester.pumpAndSettle();
+    await tap(find.text('Choose practices'));
+    await tap(find.widgetWithText(SwitchListTile, 'Guru Sakash'));
+    expect(active, ['guru_sakash']);
+    await tap(find.byType(BackButton));
+    await tap(find.byTooltip('Practice entries'));
+    expect(find.text('No entries yet'), findsOneWidget);
+    await tap(find.byType(BackButton));
+    await tap(find.byTooltip('Log practice'));
+    final defaultRating = find.widgetWithText(OutlinedButton, '4');
+    expect(
+      find.ancestor(
+        of: defaultRating,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Semantics && widget.properties.selected == true,
+        ),
+      ),
+      findsOneWidget,
+    );
+    await tap(find.widgetWithText(OutlinedButton, '0'));
+    await tap(find.widgetWithText(FilledButton, 'Save'));
+    expect(rows.single['rating'], 0);
+    expect(rows.single['duration_seconds'], isNull);
+
+    final saved = rows.single;
+    rows.addAll([
+      {
+        ...saved,
+        'id': 2,
+        'day': dayKey(
+          calendarDay(DateTime.now()).subtract(const Duration(days: 1)),
+        ),
+        'comment': 'Past entry',
+      },
+      {
+        ...saved,
+        'id': 3,
+        'practice_id': 'kirtan',
+        'comment': 'Different practice',
+      },
+    ]);
+
+    await tap(find.byTooltip('Practice entries'));
+    expect(find.text('Past entry'), findsOneWidget);
+    expect(find.text('Different practice'), findsNothing);
+    expect(find.byTooltip('Delete entry'), findsOneWidget);
+    await tap(find.byTooltip('Edit entry'));
+    await tap(find.widgetWithText(OutlinedButton, '9'));
+    await tap(find.widgetWithText(FilledButton, 'Save'));
+    expect(saved['rating'], 9);
+    expect(find.text('9 / 9'), findsOneWidget);
+
+    await tap(find.byType(BackButton));
+    await tap(find.byTooltip('App language'));
+    await tap(find.widgetWithText(CheckedPopupMenuItem<String>, 'Русский'));
+    expect(find.byTooltip('Добавить выполнение'), findsOneWidget);
+    await tap(find.byTooltip('Записи практики'));
+    await tap(find.byTooltip('Удалить запись'));
+    await tap(find.text('Отмена'));
+    expect(rows, hasLength(3));
+    await tap(find.byTooltip('Удалить запись'));
+    await tap(find.widgetWithText(FilledButton, 'Удалить'));
+    expect(rows.map((row) => row['id']), [2, 3]);
+    expect(find.text('9 / 9'), findsNothing);
+    expect(find.text('Past entry'), findsOneWidget);
+    await tap(find.byType(BackButton));
+    expect(find.widgetWithText(ListTile, 'Гуру сакаш'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+    'restores running practice and lets the user correct rounded minutes',
+    (tester) async {
+      const database = MethodChannel('dev.sadhana.diary/database');
+      const timer = MethodChannel('dev.sadhana.diary/timer');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final calls = <String>[];
+      var elapsed = 7229;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      Map<Object?, Object?>? saved;
+      messenger.setMockMethodCallHandler(database, (call) async {
+        switch (call.method) {
+          case 'preferences':
+            return {
+              'active': ['lesson_4'],
+              'language': 'en',
+              'interval': 5,
+            };
+          case 'days':
+          case 'entries':
+            return [];
+          case 'save':
+            saved = Map<Object?, Object?>.from(call.arguments as Map);
+            return null;
+        }
+        fail('Unexpected database call: ${call.method}');
+      });
+      messenger.setMockMethodCallHandler(timer, (call) async {
+        calls.add(call.method);
+        switch (call.method) {
+          case 'session':
+            return {'practiceId': 'lesson_4', 'elapsed': elapsed};
+          case 'elapsed':
+          case 'finish':
+            return elapsed;
+        }
+        fail('A restored timer must not be started again: ${call.method}');
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(database, null);
+        messenger.setMockMethodCallHandler(timer, null);
+      });
+      await tester.pumpWidget(const SadhanaApp());
+      await tester.pumpAndSettle();
+      expect(find.text('02:00:29'), findsOneWidget);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      elapsed += 3601;
+      await tester.pump(const Duration(hours: 1));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(find.text('03:00:30'), findsOneWidget);
+      await tester.tap(find.text('Stop'));
+      await tester.pumpAndSettle();
+      int minutes() =>
+          tester.widget<NumberPickerField>(numberField('Duration')).value
+              as int;
+      expect(minutes(), 181);
+      await pickNumber(tester, 'Duration', {'whole-2': 2}, commit: false);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(minutes(), 181);
+      await pickNumber(tester, 'Duration', {'whole-2': 2, 'whole-1': 5});
+      expect(minutes(), 125);
+      await tester.ensureVisible(find.text('Save'));
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(saved?['duration_seconds'], 7500);
+      expect(saved?['measured'], true);
+      expect(calls.where((call) => call == 'finish'), hasLength(1));
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  for (final (language, alarm, interval, delay, start, cancel) in [
+    (
+      'en',
+      'Wake-up alarm',
+      'Sound interval',
+      'Sound alarm after',
+      'Start',
+      'Cancel',
+    ),
+    (
+      'ru',
+      'Сигнал пробуждения',
+      'Интервал сигнала',
+      'Подать сигнал через',
+      'Старт',
+      'Отмена',
+    ),
+  ]) {
+    testWidgets('timer controls fit a compact portrait screen in $language', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.padding = const FakeViewPadding(top: 24, bottom: 24);
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: Locale(language),
+          supportedLocales: const [Locale('ru'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          theme: diaryTheme(Brightness.light),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(1.15)),
+            child: child!,
+          ),
+          home: TimerScreen(
+            practice: practicesById['lesson_4']!,
+            store: const DiaryStore(),
+            settings: const TimerSettings(ticksEnabled: true),
+            onSettingsChanged: (_) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(SwitchListTile, alarm));
+      await tester.pumpAndSettle();
+
+      expect(find.text('00:00'), findsOneWidget);
+      expect(numberField(interval).hitTestable(), findsOneWidget);
+      expect(numberField(delay).hitTestable(), findsOneWidget);
+      expect(find.text(start).hitTestable(), findsOneWidget);
+      expect(find.text(cancel).hitTestable(), findsOneWidget);
+      expect(
+        tester
+            .state<ScrollableState>(find.byType(Scrollable))
+            .position
+            .maxScrollExtent,
+        0,
+      );
+    });
+  }
+
+  testWidgets('practices remember independent timer settings after restart', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(412, 892);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    const database = MethodChannel('dev.sadhana.diary/database');
+    const timer = MethodChannel('dev.sadhana.diary/timer');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final saved = <String, Map<Object?, Object?>>{};
+    messenger.setMockMethodCallHandler(database, (call) async {
+      switch (call.method) {
+        case 'preferences':
+          return {
+            'active': ['lesson_3', 'lesson_4'],
+            'language': 'en',
+            'interval': 5,
+            'wakeMinutes': {'lesson_3': 4, 'lesson_4': 6},
+            'timerSettings': saved,
+          };
+        case 'days':
+        case 'entries':
+          return [];
+        case 'setTimerSettings':
+          saved[call.arguments['id'] as String] = Map.of(
+            call.arguments['settings'] as Map,
+          );
+          return null;
+      }
+      fail('Unexpected database call: ${call.method}');
+    });
+    messenger.setMockMethodCallHandler(timer, (call) async {
+      switch (call.method) {
+        case 'session':
+        case 'start':
+          return null;
+        case 'elapsed':
+        case 'finish':
+          return 0;
+      }
+      fail('Unexpected timer call: ${call.method}');
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(database, null);
+      messenger.setMockMethodCallHandler(timer, null);
+    });
+
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openTimer(String practice) => tap(
+      find.descendant(
+        of: find
+            .ancestor(of: find.text(practice), matching: find.byType(Row))
+            .first,
+        matching: find.byTooltip('Open timer'),
+      ),
+    );
+
+    final ticks = find.widgetWithText(SwitchListTile, 'Interval ticks');
+    final wake = find.widgetWithText(SwitchListTile, 'Wake-up alarm');
+    final cancel = find.text('Cancel');
+    bool checked(Finder finder) => tester.widget<SwitchListTile>(finder).value;
+    num? number(String label) =>
+        tester.widget<NumberPickerField>(numberField(label)).value;
+
+    await tester.pumpWidget(const SadhanaApp());
+    await tester.pumpAndSettle();
+    await openTimer('Third Lesson');
+    expect(checked(ticks), isFalse);
+    await tap(ticks);
+    await tap(wake);
+    expect(number('Sound alarm after'), 4);
+    await pickNumber(tester, 'Sound interval', {'whole-1': 7});
+    await pickNumber(tester, 'Sound alarm after', {'whole-1': 8});
+    await tap(find.text('Start'));
+    await tap(cancel);
+
+    await openTimer('Third Lesson');
+    expect(checked(wake), isTrue);
+    expect(number('Sound interval'), 7);
+    await tap(cancel);
+
+    await openTimer('Fourth Lesson');
+    expect(checked(ticks), isTrue);
+    expect(number('Sound interval'), 5);
+    expect(checked(wake), isFalse);
+    await pickNumber(tester, 'Sound interval', {'whole-1': 3});
+    await tap(ticks);
+    await tap(wake);
+    expect(number('Sound alarm after'), 6);
+    await pickNumber(tester, 'Sound alarm after', {'whole-1': 9});
+    await tap(wake);
+    await tap(find.text('Start'));
+    await tap(cancel);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(const SadhanaApp());
+    await tester.pumpAndSettle();
+
+    await openTimer('Fourth Lesson');
+    expect(checked(ticks), isFalse);
+    expect(checked(wake), isFalse);
+    await tap(ticks);
+    await tap(wake);
+    expect(number('Sound interval'), 3);
+    expect(number('Sound alarm after'), 9);
+    await tap(cancel);
+
+    await openTimer('Third Lesson');
+    expect(checked(ticks), isTrue);
+    expect(checked(wake), isTrue);
+    expect(number('Sound interval'), 7);
+    expect(number('Sound alarm after'), 8);
+    await tap(cancel);
+  });
+
+  for (final (practiceId, useTicks) in [
+    ('lesson_3', true),
+    ('lesson_3', false),
+    ('lesson_4', true),
+    ('lesson_4', false),
+  ]) {
+    testWidgets(
+      '$practiceId with ticks enabled=$useTicks resumes and cleans up',
+      (tester) async {
+        const database = MethodChannel('dev.sadhana.diary/database');
+        const timer = MethodChannel('dev.sadhana.diary/timer');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        final timerCalls = <MethodCall>[];
+        final databaseCalls = <MethodCall>[];
+        var elapsed = 0;
+        var allowAlarm = false;
+        int? measured;
+        messenger.setMockMethodCallHandler(database, (call) async {
+          databaseCalls.add(call);
+          return null;
+        });
+        messenger.setMockMethodCallHandler(timer, (call) async {
+          timerCalls.add(call);
+          switch (call.method) {
+            case 'start':
+              if (!allowAlarm) {
+                throw PlatformException(code: 'alarm_permission');
+              }
+              return null;
+            case 'openAlarmSettings':
+              allowAlarm = true;
+              return null;
+            case 'elapsed':
+            case 'finish':
+              return elapsed;
+          }
+          fail('Unexpected timer call: ${call.method}');
+        });
+        addTearDown(() {
+          messenger.setMockMethodCallHandler(database, null);
+          messenger.setMockMethodCallHandler(timer, null);
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () async {
+                    measured = await Navigator.of(context).push<int>(
+                      MaterialPageRoute(
+                        builder: (_) => TimerScreen(
+                          practice: practicesById[practiceId]!,
+                          store: const DiaryStore(),
+                          settings: TimerSettings(
+                            ticksEnabled: practiceId == 'lesson_4',
+                            intervalSeconds: 5,
+                            wakeMinutes: 12,
+                          ),
+                          onSettingsChanged: (_) {},
+                        ),
+                      ),
+                    );
+                  },
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        Future<void> tap(Finder finder) async {
+          await tester.ensureVisible(finder);
+          await tester.tap(finder);
+          await tester.pumpAndSettle();
+        }
+
+        await tap(find.text('Open'));
+        final ticks = find.widgetWithText(SwitchListTile, 'Interval ticks');
+        final defaultTicks = practiceId == 'lesson_4';
+        expect(tester.widget<SwitchListTile>(ticks).value, defaultTicks);
+        if (useTicks != defaultTicks) await tap(ticks);
+        await tap(find.text('Wake-up alarm'));
+        expect(
+          tester
+              .widget<NumberPickerField>(numberField('Sound alarm after'))
+              .value,
+          12,
+        );
+        await pickNumber(tester, 'Sound alarm after', {
+          'whole-2': 0,
+          'whole-1': 0,
+        }, commit: false);
+        expect(
+          tester
+              .widget<FilledButton>(find.widgetWithText(FilledButton, 'Done'))
+              .onPressed,
+          isNull,
+        );
+        expect(timerCalls, isEmpty);
+        await setWheel(tester, 'whole-1', 7);
+        await tap(find.text('Done'));
+        await tap(find.text('Start'));
+        await tap(find.text('Settings'));
+        expect(timerCalls.map((call) => call.method), [
+          'start',
+          'openAlarmSettings',
+        ]);
+
+        await tap(find.text('Start'));
+        expect(
+          timerCalls.lastWhere((call) => call.method == 'start').arguments,
+          {
+            'practiceId': practiceId,
+            'intervalSeconds': useTicks ? 5 : null,
+            'wakeMinutes': 7,
+            'russian': false,
+          },
+        );
+        expect(databaseCalls.map((call) => call.method), [
+          'setTimerSettings',
+          'setTimerSettings',
+        ]);
+        expect(databaseCalls.last.arguments, {
+          'id': practiceId,
+          'settings': {
+            'ticksEnabled': useTicks,
+            'intervalSeconds': 5,
+            'wakeEnabled': true,
+            'wakeMinutes': 7,
+          },
+        });
+        expect(find.text('00:00'), findsOneWidget);
+
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        elapsed = 31;
+        final callsBeforeSleep = timerCalls.length;
+        await tester.pump(const Duration(seconds: 16));
+        expect(timerCalls, hasLength(callsBeforeSleep));
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pump();
+        expect(find.text('00:31'), findsOneWidget);
+        elapsed = 59;
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(find.text('00:59'), findsOneWidget);
+        elapsed = 60;
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(find.text('01:00'), findsOneWidget);
+
+        elapsed = 90;
+        await tap(find.text(useTicks ? 'Stop' : 'Cancel'));
+        expect(measured, useTicks ? 2 : null);
+        expect(
+          timerCalls.where((call) => call.method == 'finish'),
+          hasLength(1),
+        );
+        final callsAfterFinish = timerCalls.length;
+        await tester.pump(const Duration(seconds: 3));
+        expect(timerCalls, hasLength(callsAfterFinish));
+      },
+    );
+  }
+}

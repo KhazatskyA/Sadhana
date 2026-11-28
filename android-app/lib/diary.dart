@@ -1,0 +1,453 @@
+import 'package:flutter/services.dart';
+
+class Practice {
+  const Practice(
+    this.id,
+    this.ru,
+    this.en, {
+    this.timed = false,
+    this.supportsTicks = false,
+    this.ticksByDefault = false,
+    this.defaultFormula = const PointsFormula(
+      source: PointsSource.completion,
+      coefficient: 1,
+    ),
+    this.unitLabel,
+    this.archived = false,
+  });
+
+  const Practice.timed(
+    String id,
+    String ru,
+    String en, {
+    bool supportsTicks = false,
+    bool ticksByDefault = false,
+  }) : this(
+         id,
+         ru,
+         en,
+         timed: true,
+         supportsTicks: supportsTicks,
+         ticksByDefault: ticksByDefault,
+         defaultFormula: const PointsFormula(
+           source: PointsSource.minutes,
+           coefficient: 0.1,
+         ),
+       );
+
+  factory Practice.from(Map<Object?, Object?> row) => Practice(
+    row['id'] as String,
+    row['ru'] as String,
+    row['en'] as String,
+    timed: row['timed'] as bool,
+    supportsTicks: row['supportsTicks'] as bool,
+    ticksByDefault: row['ticksByDefault'] as bool,
+    defaultFormula: PointsFormula.from(row),
+    unitLabel: row['unitLabel'] as String?,
+    archived: row['archived'] as bool,
+  );
+
+  final String id;
+  final String ru;
+  final String en;
+  final bool timed;
+  final bool supportsTicks;
+  final bool ticksByDefault;
+  final PointsFormula defaultFormula;
+  final String? unitLabel;
+  final bool archived;
+
+  String title(bool russian) => russian ? ru : en;
+  PointsSource get metric => defaultFormula.source;
+  bool get usesMinutes => timed || metric == PointsSource.minutes;
+}
+
+enum PointsSource { completion, minutes, kilometers, quantity }
+
+/// Every entry is rounded before daily totals are added together.
+class PointsFormula {
+  const PointsFormula({required this.source, required this.coefficient});
+
+  final PointsSource source;
+  final double coefficient;
+
+  factory PointsFormula.from(Map<Object?, Object?> row) => PointsFormula(
+    source: PointsSource.values.byName(row['source'] as String),
+    coefficient: (row['coefficient'] as num).toDouble(),
+  );
+
+  int points(DiaryEntry entry) {
+    final number = switch (source) {
+      PointsSource.completion => 1,
+      PointsSource.minutes => entry.durationMinutes ?? 0,
+      PointsSource.kilometers => entry.distance ?? 0,
+      PointsSource.quantity => entry.quantity ?? 0,
+    };
+    return (number * coefficient * entry.rating).round();
+  }
+}
+
+Map<String, int> dailyPoints(
+  Iterable<DiaryEntry> entries,
+  Map<String, PointsFormula> formulas, {
+  String? practiceId,
+  Map<String, Practice>? catalog,
+}) {
+  final byId = catalog ?? practicesById;
+  final totals = <String, int>{};
+  for (final entry in entries) {
+    if (practiceId != null && entry.practiceId != practiceId) continue;
+    final practice = byId[entry.practiceId];
+    if (practice == null) continue;
+    final points = (formulas[practice.id] ?? practice.defaultFormula).points(
+      entry,
+    );
+    totals.update(entry.day, (total) => total + points, ifAbsent: () => points);
+  }
+  return totals;
+}
+
+const practices = [
+  Practice.timed('guru_sakash', 'Гуру сакаш', 'Guru Sakash'),
+  Practice.timed('kirtan', 'Киртан', 'Kirtan'),
+  Practice.timed('lesson_1', 'Первый урок', 'First Lesson'),
+  Practice('lesson_2', 'Второй урок', 'Second Lesson'),
+  Practice.timed(
+    'lesson_3',
+    'Третий урок',
+    'Third Lesson',
+    supportsTicks: true,
+  ),
+  Practice.timed(
+    'lesson_4',
+    'Четвёртый урок',
+    'Fourth Lesson',
+    supportsTicks: true,
+    ticksByDefault: true,
+  ),
+  Practice.timed('lesson_5', 'Пятый урок', 'Fifth Lesson'),
+  Practice.timed('lesson_6', 'Шестой урок', 'Sixth Lesson'),
+  Practice.timed('asanas', 'Асаны', 'Asanas'),
+  Practice('svadhyaya', 'Свадхьяя', 'Svadhyaya'),
+  Practice('self_massage', 'Самомассаж', 'Self-Massage'),
+  Practice.timed('kaoshikii', 'Каушики', 'Kaoshikii'),
+  Practice.timed('tandava', 'Тандава', 'Tandava'),
+  Practice.timed('guru_puja', 'Гуру пуджа', 'Guru Puja'),
+  Practice(
+    'running',
+    'Бег',
+    'Running',
+    defaultFormula: PointsFormula(
+      source: PointsSource.kilometers,
+      coefficient: 0.5,
+    ),
+  ),
+  Practice(
+    'swimming',
+    'Плавание',
+    'Swimming',
+    defaultFormula: PointsFormula(
+      source: PointsSource.kilometers,
+      coefficient: 2,
+    ),
+  ),
+  Practice('laughter', 'Смех', 'Laughter'),
+];
+
+final practicesById = {for (final practice in practices) practice.id: practice};
+
+DateTime calendarDay(DateTime local) =>
+    DateTime.utc(local.year, local.month, local.day);
+String dayKey(DateTime day) => day.toIso8601String().substring(0, 10);
+
+int roundedMinutes(int seconds) => seconds ~/ 60 + (seconds % 60 >= 30 ? 1 : 0);
+
+class DiaryEntry {
+  DiaryEntry(Map<Object?, Object?> row)
+    : id = row['id'] as int,
+      practiceId = row['practice_id'] as String,
+      day = row['day'] as String,
+      savedAt = DateTime.fromMillisecondsSinceEpoch(
+        row['saved_at'] as int,
+        isUtc: true,
+      ).add(Duration(minutes: row['offset_minutes'] as int)),
+      rating = row['rating'] as int,
+      durationMinutes = switch (row['duration_seconds']) {
+        final int seconds => roundedMinutes(seconds),
+        _ => null,
+      },
+      measured = row['measured'] == 1,
+      distance = (row['distance_km'] as num?)?.round(),
+      quantity = row['quantity'] as int?,
+      unitLabel = row['unit_label'] as String?,
+      comment = row['comment'] as String?;
+
+  final int id;
+  final String practiceId;
+  final String day;
+  final DateTime savedAt;
+  final int rating;
+  final int? durationMinutes;
+  final bool measured;
+  final int? distance;
+  final int? quantity;
+  final String? unitLabel;
+  final String? comment;
+}
+
+class DiaryDay {
+  DiaryDay(Map<Object?, Object?> row)
+    : day = DateTime.parse('${row['day']}T00:00:00Z'),
+      count = row['count'] as int;
+
+  final DateTime day;
+  final int count;
+}
+
+class TimerSettings {
+  const TimerSettings({
+    this.ticksEnabled = false,
+    this.intervalSeconds = 30,
+    this.wakeEnabled = false,
+    this.wakeMinutes = 10,
+  });
+
+  TimerSettings.from(Map<Object?, Object?> row)
+    : ticksEnabled = row['ticksEnabled'] as bool,
+      intervalSeconds = row['intervalSeconds'] as int,
+      wakeEnabled = row['wakeEnabled'] as bool,
+      wakeMinutes = row['wakeMinutes'] as int;
+
+  final bool ticksEnabled;
+  final int intervalSeconds;
+  final bool wakeEnabled;
+  final int wakeMinutes;
+
+  Map<String, Object> toMap() => {
+    'ticksEnabled': ticksEnabled,
+    'intervalSeconds': intervalSeconds,
+    'wakeEnabled': wakeEnabled,
+    'wakeMinutes': wakeMinutes,
+  };
+}
+
+class DiaryPreferences {
+  DiaryPreferences(Map<Object?, Object?> row)
+    : active = (row['active'] as List<Object?>).cast<String>().toSet(),
+      language = row['language'] as String?,
+      _legacyInterval = row['interval'] as int? ?? 30,
+      catalog = {
+        ...practicesById,
+        for (final item in row['catalog'] as List<Object?>? ?? const [])
+          (item as Map<Object?, Object?>)['id'] as String: Practice.from(item),
+      },
+      _legacyWakeMinutes =
+          (row['wakeMinutes'] as Map<Object?, Object?>? ?? const {})
+              .cast<String, int>(),
+      timerSettings = {
+        for (final entry
+            in (row['timerSettings'] as Map<Object?, Object?>? ?? const {})
+                .entries)
+          entry.key as String: TimerSettings.from(
+            entry.value as Map<Object?, Object?>,
+          ),
+      },
+      formulas = {
+        for (final entry
+            in (row['formulas'] as Map<Object?, Object?>? ?? const {}).entries)
+          entry.key as String: PointsFormula.from(
+            entry.value as Map<Object?, Object?>,
+          ),
+      };
+
+  final Set<String> active;
+  final String? language;
+  final int _legacyInterval;
+  final Map<String, int> _legacyWakeMinutes;
+  final Map<String, Practice> catalog;
+  final Map<String, TimerSettings> timerSettings;
+  final Map<String, PointsFormula> formulas;
+
+  TimerSettings defaultTimerSettings(Practice practice) => TimerSettings(
+    ticksEnabled: practice.ticksByDefault,
+    intervalSeconds: _legacyInterval,
+    wakeMinutes: _legacyWakeMinutes[practice.id] ?? 10,
+  );
+}
+
+class DiaryStore {
+  const DiaryStore();
+
+  static const _database = MethodChannel('dev.sadhana.diary/database');
+  static const _timer = MethodChannel('dev.sadhana.diary/timer');
+
+  Future<DiaryPreferences> preferences() async {
+    return DiaryPreferences((await _database.invokeMapMethod('preferences'))!);
+  }
+
+  Future<String?> pickBackupFile({required bool export}) =>
+      _database.invokeMethod<String>('pickBackupFile', {'export': export});
+
+  Future<void> exportBackup(String uri) =>
+      _database.invokeMethod('exportBackup', {'uri': uri});
+
+  Future<({int restored, int skipped})> importBackup(String uri) async {
+    final counts = (await _database.invokeMapMethod<String, int>(
+      'importBackup',
+      {'uri': uri},
+    ))!;
+    return (restored: counts['restored']!, skipped: counts['skipped']!);
+  }
+
+  Future<void> setActive(String id, bool active) =>
+      _database.invokeMethod('setActive', {'id': id, 'active': active});
+
+  Future<Practice> savePractice(Practice practice) async {
+    final row = (await _database.invokeMapMethod('savePractice', {
+      'id': practice.id.isEmpty ? null : practice.id,
+      'ru': practice.ru,
+      'en': practice.en,
+      'timed': practice.timed,
+      'supportsTicks': practice.supportsTicks,
+      'ticksByDefault': practice.ticksByDefault,
+      'source': practice.metric.name,
+      'coefficient': practice.defaultFormula.coefficient,
+      'unitLabel': practice.unitLabel,
+      'archived': practice.archived,
+    }))!;
+    return Practice.from(row);
+  }
+
+  Future<void> setLanguage(String language) =>
+      _database.invokeMethod('setLanguage', {'language': language});
+
+  Future<void> setTimerSettings(String id, TimerSettings settings) =>
+      _database.invokeMethod('setTimerSettings', {
+        'id': id,
+        'settings': settings.toMap(),
+      });
+
+  Future<void> setFormula(String id, PointsFormula? formula) =>
+      _database.invokeMethod('setFormula', {
+        'id': id,
+        'source': formula?.source.name,
+        'coefficient': formula?.coefficient,
+      });
+
+  Future<List<DiaryDay>> days() async {
+    final rows = (await _database.invokeListMethod<Map<Object?, Object?>>(
+      'days',
+    ))!;
+    return rows.map(DiaryDay.new).toList();
+  }
+
+  Future<List<DiaryEntry>> entries(DateTime first, DateTime last) async {
+    final rows = (await _database.invokeListMethod<Map<Object?, Object?>>(
+      'entries',
+      {'first': dayKey(first), 'last': dayKey(last)},
+    ))!;
+    return rows.map(DiaryEntry.new).toList();
+  }
+
+  Future<List<DiaryEntry>> practiceEntries(Practice practice) async {
+    final rows = (await _database.invokeListMethod<Map<Object?, Object?>>(
+      'practiceEntries',
+      {'id': practice.id},
+    ))!;
+    return rows.map(DiaryEntry.new).toList();
+  }
+
+  Future<void> save({
+    required Practice practice,
+    required int rating,
+    DiaryEntry? editing,
+    int? durationMinutes,
+    bool measured = false,
+    int? distance,
+    int? quantity,
+    String? unitLabel,
+    String? comment,
+  }) => _database.invokeMethod('save', {
+    'id': editing?.id,
+    'practice_id': practice.id,
+    'rating': rating,
+    'duration_seconds': durationMinutes == null ? null : durationMinutes * 60,
+    'measured': measured,
+    'distance_km': distance,
+    'quantity': quantity,
+    'unit_label': unitLabel,
+    'comment': comment,
+  });
+
+  Future<void> delete(DiaryEntry entry) =>
+      _database.invokeMethod('delete', {'id': entry.id});
+
+  Future<void> startTimer({
+    required String practiceId,
+    required int? intervalSeconds,
+    required int? wakeMinutes,
+    required bool russian,
+  }) => _timer.invokeMethod('start', {
+    'practiceId': practiceId,
+    'intervalSeconds': intervalSeconds,
+    'wakeMinutes': wakeMinutes,
+    'russian': russian,
+  });
+
+  Future<Map<Object?, Object?>?> timerSession() =>
+      _timer.invokeMapMethod<Object?, Object?>('session');
+
+  Future<int> timerElapsed() async =>
+      (await _timer.invokeMethod<int>('elapsed'))!;
+
+  Future<int> finishTimer() async =>
+      (await _timer.invokeMethod<int>('finish'))!;
+
+  Future<void> openAlarmSettings() => _timer.invokeMethod('openAlarmSettings');
+}
+
+class ComparisonPeriod {
+  ComparisonPeriod(this.from, this.through);
+
+  final DateTime from;
+  final DateTime through;
+
+  Iterable<DiaryEntry> select(Iterable<DiaryEntry> entries) {
+    final lower = dayKey(from);
+    final upper = dayKey(through);
+    return entries.where(
+      (entry) =>
+          entry.day.compareTo(lower) >= 0 && entry.day.compareTo(upper) <= 0,
+    );
+  }
+}
+
+class PeriodStats {
+  const PeriodStats(this.count, this.average, this.minutes, this.distance);
+
+  factory PeriodStats.from(Iterable<DiaryEntry> entries) {
+    var count = 0;
+    var ratings = 0;
+    int? minutes;
+    int? distance;
+    for (final entry in entries) {
+      count++;
+      ratings += entry.rating;
+      final duration = entry.durationMinutes;
+      final km = entry.distance;
+      if (duration != null) minutes = (minutes ?? 0) + duration;
+      if (km != null) distance = (distance ?? 0) + km;
+    }
+    return PeriodStats(
+      count,
+      count == 0 ? null : (ratings / count).round(),
+      minutes,
+      distance,
+    );
+  }
+
+  final int count;
+  final int? average;
+  final int? minutes;
+  final int? distance;
+}

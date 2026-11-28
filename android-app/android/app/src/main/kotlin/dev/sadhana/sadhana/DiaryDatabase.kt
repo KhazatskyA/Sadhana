@@ -1,0 +1,301 @@
+package dev.sadhana.sadhana
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import io.flutter.plugin.common.MethodCall
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.UUID
+import org.json.JSONException
+import org.json.JSONObject
+
+internal class PastDayException : IllegalStateException()
+
+internal class DiaryDatabase(context: Context, databaseName: String = "diary.db") :
+    SQLiteOpenHelper(context, databaseName, null, 2) {
+
+    companion object {
+        private var instance: DiaryDatabase? = null
+
+        @Synchronized
+        fun open(context: Context): DiaryDatabase = instance ?: DiaryDatabase(context.applicationContext)
+            .also { instance = it }
+    }
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE active (id TEXT PRIMARY KEY NOT NULL)")
+        db.execSQL("CREATE TABLE settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)")
+        db.execSQL(
+            """
+            CREATE TABLE entries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                practice_id TEXT NOT NULL,
+                day TEXT NOT NULL,
+                saved_at INTEGER NOT NULL,
+                offset_minutes INTEGER NOT NULL,
+                rating INTEGER NOT NULL CHECK (rating BETWEEN 0 AND 9),
+                duration_seconds INTEGER CHECK (duration_seconds >= 0),
+                measured INTEGER NOT NULL CHECK (measured IN (0, 1)),
+                distance_km REAL CHECK (distance_km >= 0),
+                comment TEXT,
+                quantity INTEGER CHECK (quantity >= 0),
+                unit_label TEXT,
+                CHECK (measured = 0 OR duration_seconds IS NOT NULL)
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX entries_by_day ON entries(day, saved_at, id)")
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        check(oldVersion == 1 && newVersion == 2)
+        db.execSQL("ALTER TABLE entries ADD COLUMN quantity INTEGER CHECK (quantity >= 0)")
+        db.execSQL("ALTER TABLE entries ADD COLUMN unit_label TEXT")
+    }
+
+    fun preferences(): Map<String, Any?> {
+        val active = readableDatabase.rawQuery("SELECT id FROM active", null).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
+        }
+        val settings = readableDatabase.rawQuery("SELECT key, value FROM settings", null).use { cursor ->
+            buildMap { while (cursor.moveToNext()) put(cursor.getString(0), cursor.getString(1)) }
+        }
+        return mapOf(
+            "active" to active,
+            "language" to settings["language"],
+            "interval" to (settings["interval"]?.toLongOrNull()
+                ?.takeIf { it in 1..IntervalTickWave.MAX_INTERVAL_SECONDS } ?: 30L),
+            "catalog" to settings.entries.mapNotNull { (key, value) ->
+                if (key.startsWith("practice:")) readPractice(key.removePrefix("practice:"), value)
+                else null
+            },
+            "formulas" to buildMap<String, Map<String, Any>> {
+                for ((key, value) in settings) {
+                    if (!key.startsWith("points_formula:")) continue
+                    val formula = JSONObject(value)
+                    put(key.removePrefix("points_formula:"), mapOf(
+                        "source" to formula.getString("source"),
+                        "coefficient" to formula.getDouble("coefficient")
+                    ))
+                }
+            },
+            "wakeMinutes" to buildMap {
+                for ((key, value) in settings) {
+                    if (!key.startsWith("wake_minutes:")) continue
+                    value.toIntOrNull()?.takeIf { it > 0 }
+                        ?.let { put(key.removePrefix("wake_minutes:"), it) }
+                }
+            },
+            "timerSettings" to buildMap {
+                for ((key, value) in settings) {
+                    if (!key.startsWith("timer_settings:")) continue
+                    val id = key.removePrefix("timer_settings:")
+                    readTimerSettings(id, value)?.let { put(id, it) }
+                }
+            }
+        )
+    }
+
+    fun setActive(id: String, active: Boolean) {
+        if (active) {
+            val values = ContentValues().apply { put("id", id) }
+            writableDatabase.insertWithOnConflict("active", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+        } else {
+            writableDatabase.delete("active", "id = ?", arrayOf(id))
+        }
+    }
+
+    fun setSetting(key: String, value: String) {
+        val values = ContentValues().apply {
+            put("key", key)
+            put("value", value)
+        }
+        writableDatabase.replaceOrThrow("settings", null, values)
+    }
+
+    fun setTimerSettings(id: String, settings: Map<String, Any>) {
+        val value = JSONObject(settings).toString()
+        require(readTimerSettings(id, value) != null)
+        setSetting("timer_settings:$id", value)
+    }
+
+    fun setFormula(id: String, source: String?, coefficient: Double?) {
+        if (source == null && coefficient == null) {
+            writableDatabase.delete("settings", "key = ?", arrayOf("points_formula:$id"))
+            return
+        }
+        requireNotNull(source)
+        requireNotNull(coefficient)
+        require(validPointsFormula(source, coefficient))
+        val formula = JSONObject().put("source", source).put("coefficient", coefficient)
+        setSetting("points_formula:$id", formula.toString())
+    }
+
+    fun savePractice(call: MethodCall): Map<String, Any?> {
+        val existingId = call.argument<String>("id")
+        val id = existingId ?: "custom_${UUID.randomUUID()}"
+        val value = JSONObject()
+            .put("ru", call.argument<String>("ru")?.trim())
+            .put("en", call.argument<String>("en")?.trim())
+            .put("timed", call.argument<Boolean>("timed"))
+            .put("supportsTicks", call.argument<Boolean>("supportsTicks"))
+            .put("ticksByDefault", call.argument<Boolean>("ticksByDefault"))
+            .put("source", call.argument<String>("source"))
+            .put("coefficient", call.argument<Number>("coefficient")?.toDouble())
+            .put("unitLabel", call.argument<String>("unitLabel")?.trim())
+            .put("archived", call.argument<Boolean>("archived"))
+            .toString()
+        val practice = requireNotNull(readPractice(id, value))
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            setSetting("practice:$id", value)
+            if (practice["archived"] == true) setActive(id, false)
+            else if (existingId == null) setActive(id, true)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return practice
+    }
+
+    fun days(): List<Map<String, Any>> =
+        readableDatabase.rawQuery(
+            "SELECT day, COUNT(*) FROM entries GROUP BY day ORDER BY day DESC", null
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    add(mapOf("day" to cursor.getString(0), "count" to cursor.getLong(1)))
+                }
+            }
+        }
+
+    fun entries(first: String, last: String): List<Map<String, Any?>> =
+        queryEntries("day BETWEEN ? AND ?", arrayOf(first, last))
+
+    fun practiceEntries(id: String): List<Map<String, Any?>> =
+        queryEntries("practice_id = ?", arrayOf(id))
+
+    private fun queryEntries(filter: String, args: Array<String>): List<Map<String, Any?>> =
+        readableDatabase.query(
+            "entries",
+            arrayOf("id", "practice_id", "day", "saved_at", "offset_minutes", "rating",
+                "duration_seconds", "measured", "distance_km", "comment", "quantity", "unit_label"),
+            filter, args, null, null, "day DESC, saved_at DESC, id DESC"
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    add(mapOf(
+                        "id" to cursor.getLong(0),
+                        "practice_id" to cursor.getString(1),
+                        "day" to cursor.getString(2),
+                        "saved_at" to cursor.getLong(3),
+                        "offset_minutes" to cursor.getInt(4),
+                        "rating" to cursor.getInt(5),
+                        "duration_seconds" to if (cursor.isNull(6)) null else cursor.getLong(6),
+                        "measured" to cursor.getInt(7),
+                        "distance_km" to if (cursor.isNull(8)) null else cursor.getDouble(8),
+                        "comment" to cursor.getString(9),
+                        "quantity" to if (cursor.isNull(10)) null else cursor.getLong(10),
+                        "unit_label" to cursor.getString(11)
+                    ))
+                }
+            }
+        }
+
+    fun save(call: MethodCall) {
+        val id = call.argument<Number>("id")?.toLong()
+        val practice = requireNotNull(call.argument<String>("practice_id"))
+        val rating = requireNotNull(call.argument<Int>("rating"))
+        require(rating in 0..9)
+        val quantity = call.argument<Number>("quantity")?.toLong()
+        val unitLabel = call.argument<String>("unit_label")
+        require(quantity == null || !unitLabel.isNullOrBlank())
+        val now = System.currentTimeMillis()
+        val timeZone = TimeZone.getDefault()
+        val today = dayKey(now, timeZone)
+        val values = ContentValues().apply {
+            put("rating", rating)
+            put("duration_seconds", call.argument<Number>("duration_seconds")?.toLong())
+            put("measured", if (call.argument<Boolean>("measured") == true) 1 else 0)
+            put("distance_km", call.argument<Number>("distance_km")?.toLong())
+            put("quantity", quantity)
+            put("unit_label", if (quantity == null) null else unitLabel)
+            put("comment", call.argument<String>("comment"))
+        }
+        val db = writableDatabase
+        if (id == null) {
+            values.put("practice_id", practice)
+            values.put("day", today)
+            values.put("saved_at", now)
+            values.put("offset_minutes", timeZone.getOffset(now) / 60_000)
+            db.insertOrThrow("entries", null, values)
+        } else if (db.update("entries", values, "id = ? AND day = ?", arrayOf(id.toString(), today)) != 1) {
+            throw PastDayException()
+        }
+    }
+
+    fun delete(id: Long) {
+        val today = dayKey(System.currentTimeMillis(), TimeZone.getDefault())
+        if (writableDatabase.delete("entries", "id = ? AND day = ?", arrayOf(id.toString(), today)) != 1) {
+            throw PastDayException()
+        }
+    }
+
+    private fun dayKey(now: Long, zone: TimeZone): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply { timeZone = zone }.format(Date(now))
+}
+
+internal fun validPointsFormula(source: String, coefficient: Double): Boolean =
+    source in setOf("completion", "minutes", "kilometers", "quantity") && coefficient in 0.0..1_000_000.0
+
+internal fun readTimerSettings(id: String, value: String): Map<String, Any>? {
+    if (id.isBlank()) return null
+    return try {
+        val settings = JSONObject(value)
+        val interval = settings.getLong("intervalSeconds")
+        val wakeMinutes = settings.getLong("wakeMinutes")
+        if (interval !in 1..IntervalTickWave.MAX_INTERVAL_SECONDS || wakeMinutes !in 1..Int.MAX_VALUE) {
+            return null
+        }
+        mapOf(
+            "ticksEnabled" to settings.getBoolean("ticksEnabled"),
+            "intervalSeconds" to interval,
+            "wakeEnabled" to settings.getBoolean("wakeEnabled"),
+            "wakeMinutes" to wakeMinutes.toInt()
+        )
+    } catch (_: JSONException) {
+        null
+    }
+}
+
+internal fun readPractice(id: String, value: String): Map<String, Any?>? {
+    if (id.isBlank()) return null
+    return try {
+        val setting = JSONObject(value)
+        val ru = setting.getString("ru").trim()
+        val en = setting.getString("en").trim()
+        val timed = setting.getBoolean("timed")
+        val supportsTicks = setting.getBoolean("supportsTicks")
+        val ticksByDefault = setting.getBoolean("ticksByDefault")
+        val source = setting.getString("source")
+        val coefficient = setting.getDouble("coefficient")
+        val unitLabel = if (setting.isNull("unitLabel")) null else setting.getString("unitLabel").trim()
+        val archived = setting.getBoolean("archived")
+        if (ru.isEmpty() || en.isEmpty() || !validPointsFormula(source, coefficient) ||
+            supportsTicks && !timed || ticksByDefault && !supportsTicks ||
+            source == "quantity" && unitLabel.isNullOrEmpty()
+        ) return null
+        mapOf(
+            "id" to id, "ru" to ru, "en" to en,
+            "timed" to timed, "supportsTicks" to supportsTicks, "ticksByDefault" to ticksByDefault,
+            "source" to source, "coefficient" to coefficient, "unitLabel" to unitLabel, "archived" to archived
+        )
+    } catch (_: JSONException) {
+        null
+    }
+}
