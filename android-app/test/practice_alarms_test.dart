@@ -1,0 +1,207 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sadhana/diary.dart';
+import 'package:sadhana/main.dart';
+
+Color renderedRingColor(WidgetTester tester, String coefficient) {
+  final count = find.byTooltip(
+    'Practice entries\nRegularity coefficient — $coefficient',
+  );
+  final ring = tester.widget<DecoratedBox>(
+    find.descendant(of: count, matching: find.byType(DecoratedBox)).first,
+  );
+  return ((ring.decoration as BoxDecoration).border! as Border).top.color;
+}
+
+void main() {
+  testWidgets('saves several practices for selected days and opens Today', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(412, 892);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const database = MethodChannel('dev.sadhana.diary/database');
+    const alarms = MethodChannel('dev.sadhana.diary/alarms');
+    const timer = MethodChannel('dev.sadhana.diary/timer');
+    const sounds = MethodChannel('dev.sadhana.diary/sounds');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    Map<Object?, Object?>? saved;
+    MethodCall? preview;
+    var pendingOpen = false;
+    messenger.setMockMethodCallHandler(database, (call) async {
+      switch (call.method) {
+        case 'preferences':
+          return {
+            'active': ['kirtan'],
+            'language': 'en',
+          };
+        case 'progress':
+          return {
+            'entries': [],
+            'schedules': {
+              if (saved != null) call.arguments['through']: {'kirtan': 5},
+            },
+          };
+        case 'days':
+        case 'entries':
+        case 'practiceAlarms':
+          return [];
+        case 'savePracticeAlarm':
+          saved = call.arguments as Map<Object?, Object?>;
+          return [
+            {
+              ...saved!,
+              'id': 'alarm-id',
+              'practiceIds': [
+                for (final practice in saved!['practices'] as List)
+                  (practice as Map)['id'],
+              ],
+            },
+          ];
+      }
+      fail('Unexpected database call: ${call.method}');
+    });
+    messenger.setMockMethodCallHandler(timer, (call) async => null);
+    messenger.setMockMethodCallHandler(sounds, (call) async {
+      preview = call;
+      return null;
+    });
+    messenger.setMockMethodCallHandler(alarms, (call) async {
+      if (call.method == 'permissions') {
+        return {'exact': true, 'notifications': true};
+      }
+      final open = pendingOpen;
+      pendingOpen = false;
+      return open;
+    });
+    addTearDown(() {
+      for (final channel in [database, alarms, timer, sounds]) {
+        messenger.setMockMethodCallHandler(channel, null);
+      }
+    });
+    await tester.pumpWidget(const SadhanaApp());
+    await tester.pumpAndSettle();
+
+    Future<void> tap(Finder finder) async {
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.text('History'));
+    await tap(find.byTooltip('Alarms'));
+    await tap(find.text('Add alarm'));
+    final save = find.widgetWithText(FilledButton, 'Save');
+    await tap(find.text('Every day'));
+    await tap(find.text('Guru Sakash'));
+    expect(tester.widget<FilledButton>(save).onPressed, isNull);
+    await tap(find.text('Kirtan'));
+    await tap(find.text('Mon'));
+    await tap(find.text('Wed'));
+    await tap(find.text('Ring duration'));
+    expect(find.byType(SimpleDialogOption), findsNWidgets(5));
+    await tap(find.text('3 min'));
+    await tap(find.text('Alarm sound'));
+    expect(find.byType(SimpleDialogOption), findsNWidgets(5));
+    await tap(find.text('Kalimba'));
+    await tap(find.byTooltip('Preview sound'));
+    expect(preview?.method, 'preview');
+    expect(preview?.arguments['id'], 'kalimba');
+    await tap(save);
+    expect(saved?['weekdays'], 5);
+    expect(saved?['enabled'], isTrue);
+    expect(saved?['ringMinutes'], 3);
+    expect(saved?['sound'], 'kalimba');
+    expect(find.text('Mon, Wed\nGuru Sakash, Kirtan'), findsOneWidget);
+
+    pendingOpen = true;
+    await messenger.handlePlatformMessage(
+      alarms.name,
+      const StandardMethodCodec().encodeMethodCall(
+        const MethodCall('openToday'),
+      ),
+      (_) {},
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Add alarm'), findsNothing);
+    expect(
+      HSLColor.fromColor(renderedRingColor(tester, '0.5')).hue,
+      closeTo(53.3, 1),
+    );
+    expect(
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      0,
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('saving a scheduled completion changes the rendered ring color', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(412, 892);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const database = MethodChannel('dev.sadhana.diary/database');
+    const timer = MethodChannel('dev.sadhana.diary/timer');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final today = dayKey(calendarDay(DateTime.now()));
+    final entries = <Map<Object?, Object?>>[];
+    messenger.setMockMethodCallHandler(timer, (_) async => null);
+    messenger.setMockMethodCallHandler(database, (call) async {
+      switch (call.method) {
+        case 'preferences':
+          return {
+            'active': ['lesson_2'],
+            'language': 'en',
+          };
+        case 'days':
+          return [
+            if (entries.isNotEmpty) {'day': today, 'count': entries.length},
+          ];
+        case 'progress':
+          return {
+            'entries': entries,
+            'schedules': {
+              today: {'lesson_2': 127},
+            },
+          };
+        case 'save':
+          entries.add({
+            ...Map<Object?, Object?>.from(call.arguments as Map),
+            'id': entries.length + 1,
+            'day': today,
+            'saved_at': 0,
+            'offset_minutes': 0,
+          });
+          return null;
+      }
+      fail('Unexpected database call: ${call.method}');
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(database, null);
+      messenger.setMockMethodCallHandler(timer, null);
+    });
+
+    Future<void> logCompletion() async {
+      await tester.tap(find.byTooltip('Log practice'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+    }
+
+    await tester.pumpWidget(const SadhanaApp());
+    await tester.pumpAndSettle();
+    final before = renderedRingColor(tester, '0.5');
+    await logCompletion();
+    final after = renderedRingColor(tester, '0.6');
+    expect(
+      HSLColor.fromColor(after).hue - HSLColor.fromColor(before).hue,
+      closeTo(13.3, 1),
+    );
+
+    await logCompletion();
+    expect(entries, hasLength(2));
+    expect(renderedRingColor(tester, '0.6'), after);
+    await tester.pumpWidget(const SizedBox());
+  });
+}

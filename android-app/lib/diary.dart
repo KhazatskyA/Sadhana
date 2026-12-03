@@ -76,14 +76,15 @@ class PointsFormula {
     coefficient: (row['coefficient'] as num).toDouble(),
   );
 
-  int points(DiaryEntry entry) {
+  int points(DiaryEntry entry, {int regularity = 10}) {
     final number = switch (source) {
       PointsSource.completion => 1,
       PointsSource.minutes => entry.durationMinutes ?? 0,
       PointsSource.kilometers => entry.distance ?? 0,
       PointsSource.quantity => entry.quantity ?? 0,
     };
-    return (number * coefficient * entry.rating).round();
+    final points = number * coefficient * entry.rating;
+    return (regularity == 10 ? points : points * regularity / 10).round();
   }
 }
 
@@ -92,6 +93,7 @@ Map<String, int> dailyPoints(
   Map<String, PointsFormula> formulas, {
   String? practiceId,
   Map<String, Practice>? catalog,
+  Map<(String, String), int> regularity = const {},
 }) {
   final byId = catalog ?? practicesById;
   final totals = <String, int>{};
@@ -101,6 +103,7 @@ Map<String, int> dailyPoints(
     if (practice == null) continue;
     final points = (formulas[practice.id] ?? practice.defaultFormula).points(
       entry,
+      regularity: regularity[(entry.practiceId, entry.day)] ?? 10,
     );
     totals.update(entry.day, (total) => total + points, ifAbsent: () => points);
   }
@@ -236,6 +239,12 @@ class DiaryPreferences {
     : active = (row['active'] as List<Object?>).cast<String>().toSet(),
       language = row['language'] as String?,
       _legacyInterval = row['interval'] as int? ?? 30,
+      audioFiles = {
+        for (final entry
+            in (row['audioFiles'] as Map<Object?, Object?>? ?? const {})
+                .entries)
+          entry.key as String: (entry.value as List<Object?>).cast<String>(),
+      },
       catalog = {
         ...practicesById,
         for (final item in row['catalog'] as List<Object?>? ?? const [])
@@ -262,6 +271,7 @@ class DiaryPreferences {
 
   final Set<String> active;
   final String? language;
+  final Map<String, List<String>> audioFiles;
   final int _legacyInterval;
   final Map<String, int> _legacyWakeMinutes;
   final Map<String, Practice> catalog;
@@ -327,6 +337,21 @@ class DiaryStore {
         'settings': settings.toMap(),
       });
 
+  Future<List<String>?> pickPracticeAudio(String id) async {
+    final uris = await _database.invokeListMethod<String>('pickAudioFile');
+    if (uris == null || uris.isEmpty) return null;
+    return _database.invokeListMethod<String>('addPracticeAudio', {
+      'id': id,
+      'uris': uris,
+    });
+  }
+
+  Future<List<String>> removePracticeAudio(String id, int index) async =>
+      (await _database.invokeListMethod<String>('removePracticeAudio', {
+        'id': id,
+        'index': index,
+      }))!;
+
   Future<void> setFormula(String id, PointsFormula? formula) =>
       _database.invokeMethod('setFormula', {
         'id': id,
@@ -347,6 +372,20 @@ class DiaryStore {
       {'first': dayKey(first), 'last': dayKey(last)},
     ))!;
     return rows.map(DiaryEntry.new).toList();
+  }
+
+  Future<DiaryProgress> progress(DateTime day) async {
+    final row = (await _database.invokeMapMethod<Object?, Object?>('progress', {
+      'through': dayKey(day),
+    }))!;
+    final entries = (row['entries'] as List<Object?>)
+        .cast<Map<Object?, Object?>>()
+        .map(DiaryEntry.new)
+        .toList();
+    final schedules = (row['schedules'] as Map<Object?, Object?>)
+        .cast<String, Map<Object?, Object?>>()
+        .map((day, weekdays) => MapEntry(day, weekdays.cast<String, int>()));
+    return DiaryProgress(day, entries, schedules);
   }
 
   Future<List<DiaryEntry>> practiceEntries(Practice practice) async {
@@ -404,6 +443,71 @@ class DiaryStore {
       (await _timer.invokeMethod<int>('finish'))!;
 
   Future<void> openAlarmSettings() => _timer.invokeMethod('openAlarmSettings');
+}
+
+class DiaryProgress {
+  DiaryProgress(this.day, this.entries, Map<String, Map<String, int>> schedules)
+    : regularity = PracticeRegularity(day, entries, schedules);
+
+  final DateTime day;
+  final List<DiaryEntry> entries;
+  final PracticeRegularity regularity;
+}
+
+/// A practice has one scheduled completion per calendar day. Store the
+/// coefficient in tenths so repeated changes have no rounding drift.
+class PracticeRegularity {
+  static const _initialCoefficient = 5;
+
+  PracticeRegularity(
+    DateTime today,
+    Iterable<DiaryEntry> entries,
+    Map<String, Map<String, int>> schedules,
+  ) {
+    if (schedules.isEmpty) return;
+    final todayKey = dayKey(today);
+    final changes =
+        schedules.keys.where((day) => day.compareTo(todayKey) <= 0).toList()
+          ..sort();
+    if (changes.isEmpty) return;
+
+    final completed = {
+      for (final entry in entries) (entry.practiceId, entry.day),
+    };
+    final coefficients = <String, int>{};
+    for (var index = 0; index < changes.length; index++) {
+      final schedule = schedules[changes[index]]!;
+      if (schedule.isEmpty) continue;
+      final end = index + 1 < changes.length
+          ? DateTime.parse('${changes[index + 1]}T00:00:00Z')
+          : today.add(const Duration(days: 1));
+      for (
+        var day = DateTime.parse('${changes[index]}T00:00:00Z');
+        day.isBefore(end);
+        day = day.add(const Duration(days: 1))
+      ) {
+        final key = dayKey(day);
+        final weekday = 1 << (day.weekday - 1);
+        for (final MapEntry(key: id, value: weekdays) in schedule.entries) {
+          if (weekdays & weekday == 0) continue;
+          final coefficient = coefficients[id] ?? _initialCoefficient;
+          if (completed.contains((id, key))) {
+            final earned = (coefficient + 1).clamp(1, 10);
+            coefficients[id] = earned;
+            forEntries[(id, key)] = earned;
+          } else if (day != today) {
+            coefficients[id] = (coefficient - 1).clamp(1, 10);
+          }
+        }
+      }
+    }
+    for (final id in schedules[changes.last]!.keys) {
+      current[id] = coefficients[id] ?? _initialCoefficient;
+    }
+  }
+
+  final current = <String, int>{};
+  final forEntries = <(String, String), int>{};
 }
 
 class ComparisonPeriod {

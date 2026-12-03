@@ -75,10 +75,11 @@ class IntervalTimerServiceTest : InstrumentationTestCase() {
     }
 
     fun testWaveKeepsPhaseAcrossChunksAfterRestart() {
-        val wave = IntervalTickWave(2, 20)
+        val sample = TimerSoundKind.TICK.defaultSound.tickSamples(instrumentation.targetContext)
+        val wave = IntervalTickWave(2, 20, sample)
         val chunk = ShortArray(IntervalTickWave.CHUNK_FRAMES)
-        val frames = ShortArray(chunk.size * 41)
-        repeat(41) { index ->
+        val frames = ShortArray(chunk.size * 45)
+        repeat(frames.size / chunk.size) { index ->
             wave.fill(chunk)
             chunk.copyInto(frames, index * chunk.size)
         }
@@ -86,11 +87,10 @@ class IntervalTimerServiceTest : InstrumentationTestCase() {
         val secondTick = firstTick + 32_000
         assertEquals(firstTick.toLong(), wave.firstTickFrame)
         assertTrue(frames.take(firstTick).all { it == 0.toShort() })
-        val pulse = frames.copyOfRange(firstTick, firstTick + 640)
-        assertTrue(pulse.take(320).any { it != 0.toShort() })
-        assertTrue(pulse.drop(320).any { it != 0.toShort() })
-        assertTrue(frames.sliceArray(firstTick + pulse.size until secondTick).all { it == 0.toShort() })
-        assertTrue(pulse.contentEquals(frames.copyOfRange(secondTick, secondTick + pulse.size)))
+        assertTrue(sample.size > chunk.size)
+        assertTrue(sample.contentEquals(frames.copyOfRange(firstTick, firstTick + sample.size)))
+        assertTrue(frames.sliceArray(firstTick + sample.size until secondTick).all { it == 0.toShort() })
+        assertTrue(sample.contentEquals(frames.copyOfRange(secondTick, secondTick + sample.size)))
     }
 
     private fun ticksSince(time: Long): List<Long> = Regex("Interval tick played at (\\d+)")

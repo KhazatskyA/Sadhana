@@ -130,10 +130,12 @@ class _PointsSettingsScreenState extends State<PointsSettingsScreen> {
               const SizedBox(height: 16),
               Text(
                 context.textFor(
-                  'Каждая запись округляется до целого, затем очки складываются по дням. '
+                  'В дни по расписанию очки умножаются на коэффициент регулярности. '
+                      'Затем каждая запись округляется до целого, и очки складываются по дням. '
                       'Если выбранный показатель не указан в записи, число равно 0. '
                       'Изменение формулы пересчитывает всю историю этой практики.',
-                  'Each entry is rounded to a whole number, then points are added by day. '
+                  'On scheduled days, points are multiplied by the regularity coefficient. '
+                      'Each entry is then rounded to a whole number, and points are added by day. '
                       'A missing value for the selected measurement counts as 0. '
                       'Changing the formula recalculates this practice’s entire history.',
                 ),

@@ -25,6 +25,8 @@ void main() {
           case 'days':
           case 'entries':
             return [];
+          case 'progress':
+            return {'entries': [], 'schedules': {}};
           case 'pickBackupFile':
             return uri;
           case 'exportBackup':

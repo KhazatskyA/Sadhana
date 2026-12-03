@@ -59,6 +59,22 @@ class DiaryBackupTest : InstrumentationTestCase() {
                 "wakeEnabled" to true, "wakeMinutes" to 3
             ))
             source.setFormula("running", "kilometers", 2.5)
+            val alarm = PracticeAlarm(
+                "d9328115-9cbf-46a5-9be5-cf923c2d7b29", 450, 21, true,
+                listOf(AlarmPractice("kirtan", "Киртан", "Kirtan")), 5, TimerSound.KALIMBA
+            )
+            source.savePracticeAlarm(alarm)
+            // Older backups store the schedule without playback settings.
+            val legacyAlarm = PracticeAlarm(
+                "0d4c579d-45cd-4153-bd44-080cc68b39d3", 460, 127, false, alarm.practices
+            )
+            val legacyJson = legacyAlarm.toJson().apply {
+                remove("ringMinutes")
+                remove("sound")
+            }
+            source.setSetting(PracticeAlarm.PREFIX + legacyAlarm.id, legacyJson.toString())
+            source.setSetting(REGULARITY_SCHEDULE_PREFIX + "2026-11-01", """{"kirtan":127}""")
+            val savedSchedule = source.progress("9999-12-31")["schedules"]
             DiaryBackup(source).exportTo { backupFile.outputStream() }
             assertEquals(listOf(mapOf("day" to "2026-11-10", "count" to 1L)), source.days())
             DiaryDatabase(context, databaseName).use { target ->
@@ -71,6 +87,8 @@ class DiaryBackupTest : InstrumentationTestCase() {
                 target.setActive("kirtan", true)
                 assertEquals(mapOf("restored" to 1, "skipped" to 0), DiaryBackup(target).importFrom(backupFile))
                 assertEquals(source.preferences(), target.preferences())
+                assertEquals(listOf(alarm, legacyAlarm), target.practiceAlarms())
+                assertEquals(savedSchedule, target.progress("9999-12-31")["schedules"])
                 assertEquals(mapOf(
                     practiceId to mapOf(
                         "ticksEnabled" to true, "intervalSeconds" to 6L,

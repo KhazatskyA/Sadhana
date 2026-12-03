@@ -218,8 +218,9 @@ class BusyIndicator extends StatelessWidget {
 }
 
 class LoadError extends StatelessWidget {
-  const LoadError({required this.onRetry, super.key});
+  const LoadError({required this.onRetry, this.message, super.key});
   final VoidCallback onRetry;
+  final String? message;
 
   @override
   Widget build(BuildContext context) => Center(
@@ -227,10 +228,12 @@ class LoadError extends StatelessWidget {
       padding: const EdgeInsets.all(20),
       child: EmptyState(
         icon: Icons.error_outline_rounded,
-        title: context.textFor(
-          'Не удалось открыть дневник',
-          'Could not open the diary',
-        ),
+        title:
+            message ??
+            context.textFor(
+              'Не удалось открыть дневник',
+              'Could not open the diary',
+            ),
         action: FilledButton.tonal(
           onPressed: onRetry,
           child: Text(context.textFor('Повторить', 'Retry')),

@@ -71,6 +71,8 @@ void main() {
           return [
             if (rows.isNotEmpty) {'day': today, 'count': rows.length},
           ];
+        case 'progress':
+          return {'entries': rows, 'schedules': {}};
         case 'entries':
           final first = call.arguments['first'] as String;
           final last = call.arguments['last'] as String;
@@ -118,6 +120,16 @@ void main() {
 
     await tester.pumpWidget(const SadhanaApp());
     await tester.pumpAndSettle();
+    expect(find.text('Sadhana'), findsNothing);
+    for (final label in [
+      'Alarms',
+      'Practice catalog',
+      'App language',
+      'Backup',
+      'Settings',
+    ]) {
+      expect(find.byTooltip(label).hitTestable(), findsOneWidget);
+    }
     await tap(find.text('Choose practices'));
     await tap(find.widgetWithText(SwitchListTile, 'Guru Sakash'));
     expect(active, ['guru_sakash']);
@@ -192,8 +204,10 @@ void main() {
     (tester) async {
       const database = MethodChannel('dev.sadhana.diary/database');
       const timer = MethodChannel('dev.sadhana.diary/timer');
+      const alarms = MethodChannel('dev.sadhana.diary/alarms');
       final messenger = tester.binding.defaultBinaryMessenger;
       final calls = <String>[];
+      messenger.setMockMethodCallHandler(alarms, (call) async => false);
       var elapsed = 7229;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       Map<Object?, Object?>? saved;
@@ -208,6 +222,8 @@ void main() {
           case 'days':
           case 'entries':
             return [];
+          case 'progress':
+            return {'entries': [], 'schedules': {}};
           case 'save':
             saved = Map<Object?, Object?>.from(call.arguments as Map);
             return null;
@@ -228,6 +244,7 @@ void main() {
       addTearDown(() {
         messenger.setMockMethodCallHandler(database, null);
         messenger.setMockMethodCallHandler(timer, null);
+        messenger.setMockMethodCallHandler(alarms, null);
       });
       await tester.pumpWidget(const SadhanaApp());
       await tester.pumpAndSettle();
@@ -325,6 +342,73 @@ void main() {
     });
   }
 
+  testWidgets('a practice can add, keep, and remove individual audio files', (
+    tester,
+  ) async {
+    const database = MethodChannel('dev.sadhana.diary/database');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final calls = <MethodCall>[];
+    List<String>? picked = ['content://audio/1', 'content://audio/2'];
+    List<String> selected = ['Original.mp3'];
+    messenger.setMockMethodCallHandler(database, (call) async {
+      calls.add(call);
+      return switch (call.method) {
+        'pickAudioFile' => picked,
+        'addPracticeAudio' => ['Original.mp3', 'First.mp3', 'Second.mp3'],
+        'removePracticeAudio' => ['Original.mp3', 'Second.mp3'],
+        _ => fail('Unexpected database call: ${call.method}'),
+      };
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(database, null));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TimerScreen(
+          practice: practicesById['lesson_4']!,
+          store: const DiaryStore(),
+          settings: const TimerSettings(),
+          onSettingsChanged: (_) {},
+          audioNames: selected,
+          onAudioChanged: (names) => selected = names,
+        ),
+      ),
+    );
+    Future<void> tap(Finder finder) async {
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    final audioMenu = find.byTooltip('Practice audio');
+    final add = find.text('Add files');
+    await tap(audioMenu);
+    expect(find.text('Original.mp3'), findsOneWidget);
+    await tap(add);
+    expect(selected, ['Original.mp3', 'First.mp3', 'Second.mp3']);
+    expect(calls[1].arguments, {'id': 'lesson_4', 'uris': picked});
+    expect(
+      tester.getTopLeft(find.text('First.mp3')).dy,
+      lessThan(tester.getTopLeft(find.text('Second.mp3')).dy),
+    );
+
+    picked = null;
+    await tap(add);
+    expect(selected, ['Original.mp3', 'First.mp3', 'Second.mp3']);
+
+    await tap(find.byTooltip('Remove First.mp3'));
+    expect(selected, ['Original.mp3', 'Second.mp3']);
+    expect(find.text('First.mp3'), findsNothing);
+    await tap(find.text('Done'));
+    await tap(audioMenu);
+    expect(find.text('Second.mp3'), findsOneWidget);
+    expect(calls.last.arguments, {'id': 'lesson_4', 'index': 1});
+    expect(calls.map((call) => call.method), [
+      'pickAudioFile',
+      'addPracticeAudio',
+      'pickAudioFile',
+      'removePracticeAudio',
+    ]);
+  });
+
   testWidgets('practices remember independent timer settings after restart', (
     tester,
   ) async {
@@ -349,6 +433,8 @@ void main() {
         case 'days':
         case 'entries':
           return [];
+        case 'progress':
+          return {'entries': [], 'schedules': {}};
         case 'setTimerSettings':
           saved[call.arguments['id'] as String] = Map.of(
             call.arguments['settings'] as Map,
@@ -600,10 +686,8 @@ void main() {
         elapsed = 90;
         await tap(find.text(useTicks ? 'Stop' : 'Cancel'));
         expect(measured, useTicks ? 2 : null);
-        expect(
-          timerCalls.where((call) => call.method == 'finish'),
-          hasLength(1),
-        );
+        final finish = timerCalls.singleWhere((call) => call.method == 'finish');
+        expect(finish.arguments, isNull);
         final callsAfterFinish = timerCalls.length;
         await tester.pump(const Duration(seconds: 3));
         expect(timerCalls, hasLength(callsAfterFinish));

@@ -1,6 +1,9 @@
 package dev.sadhana.sadhana
 
+import android.Manifest
+import android.app.NotificationManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.os.Build
@@ -8,18 +11,27 @@ import android.os.SystemClock
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 class MainActivity : FlutterActivity() {
     private var databaseChannel: MethodChannel? = null
     private var timerChannel: MethodChannel? = null
-    private var backupPickerResult: MethodChannel.Result? = null
+    private var alarmChannel: MethodChannel? = null
+    private var soundChannel: MethodChannel? = null
+    private var documentPickerResult: MethodChannel.Result? = null
+    private var notificationPermissionResult: MethodChannel.Result? = null
+    private var openTodayPending = false
     private val practiceTimer by lazy { PracticeTimer(applicationContext) }
+    private val practiceAudio by lazy { PracticeAudio(applicationContext) }
+    private val timerSounds by lazy { TimerSoundSettings(applicationContext) }
+    private val soundPlayback by lazy { TimerSoundPlayback(applicationContext) }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -39,10 +51,27 @@ class MainActivity : FlutterActivity() {
                         runOnUiThread { pickBackupFile(export, result) }
                         return@setMethodCallHandler
                     }
+                    if (call.method == "pickAudioFile") {
+                        runOnUiThread {
+                            pickDocument(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                type = "audio/*"
+                                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                            }, AUDIO_FILE_REQUEST, result)
+                        }
+                        return@setMethodCallHandler
+                    }
                     val value = synchronized(database) {
                         when (call.method) {
-                            "preferences" -> database.preferences()
-                            "savePractice" -> database.savePractice(call)
+                            "preferences" -> {
+                                PracticeAlarmScheduler.ensureScheduled(this, database)
+                                database.preferences() + ("audioFiles" to practiceAudio.names())
+                            }
+                            "savePractice" -> database.savePractice(call).also {
+                                PracticeAlarmScheduler.refresh(this, database)
+                            }
+                            "practiceAlarms" -> database.practiceAlarms().map { it.toMap() }
+                            "savePracticeAlarm", "setPracticeAlarmEnabled", "deletePracticeAlarm" ->
+                                changePracticeAlarm(database, call)
                             "setActive" -> database.setActive(
                                 requireNotNull(call.argument<String>("id")),
                                 requireNotNull(call.argument<Boolean>("active"))
@@ -56,7 +85,16 @@ class MainActivity : FlutterActivity() {
                                 requireNotNull(call.argument<String>("id")),
                                 requireNotNull(call.argument<Map<String, Any>>("settings"))
                             )
+                            "addPracticeAudio" -> practiceAudio.add(
+                                requireNotNull(call.argument<String>("id")),
+                                requireNotNull(call.argument<List<String>>("uris")).map(::documentUri)
+                            )
+                            "removePracticeAudio" -> practiceAudio.remove(
+                                requireNotNull(call.argument<String>("id")),
+                                requireNotNull(call.argument<Int>("index"))
+                            )
                             "days" -> database.days()
+                            "progress" -> database.progress(requireNotNull(call.argument<String>("through")))
                             "setFormula" -> database.setFormula(
                                 requireNotNull(call.argument<String>("id")),
                                 call.argument<String>("source"),
@@ -72,17 +110,19 @@ class MainActivity : FlutterActivity() {
                             "save" -> database.save(call)
                             "delete" -> database.delete(requireNotNull(call.argument<Number>("id")).toLong())
                             "exportBackup" -> {
-                                val uri = backupUri(call.argument<String>("uri"))
+                                val uri = documentUri(call.argument<String>("uri"))
                                 backup.exportTo { checkNotNull(contentResolver.openOutputStream(uri, "wt")) }
                             }
                             "importBackup" -> {
-                                val uri = backupUri(call.argument<String>("uri"))
+                                val uri = documentUri(call.argument<String>("uri"))
                                 val file = File.createTempFile("diary-import-", ".db", cacheDir)
                                 try {
                                     checkNotNull(contentResolver.openInputStream(uri)).use { input ->
                                         file.outputStream().use { input.copyTo(it) }
                                     }
-                                    backup.importFrom(file)
+                                    backup.importFrom(file).also {
+                                        PracticeAlarmScheduler.refresh(this, database)
+                                    }
                                 } finally {
                                     SQLiteDatabase.deleteDatabase(file)
                                 }
@@ -123,12 +163,7 @@ class MainActivity : FlutterActivity() {
                             result.success(elapsed)
                         }
                         "openAlarmSettings" -> {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !WakeAlarm.canSchedule(this)) {
-                                startActivity(Intent(
-                                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                                    Uri.fromParts("package", packageName, null)
-                                ))
-                            }
+                            openExactAlarmSettings()
                             result.success(null)
                         }
                         else -> result.notImplemented()
@@ -138,17 +173,149 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+        soundChannel = MethodChannel(messenger, "dev.sadhana.diary/sounds").also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                try {
+                    fun sound() = requireNotNull(TimerSound.find(call.argument<String>("id")))
+                    when (call.method) {
+                        "selections" -> result.success(TimerSoundKind.entries.associate { it.key to timerSounds.selected(it).id })
+                        "select" -> {
+                            timerSounds.save(sound())
+                            result.success(null)
+                        }
+                        "preview" -> {
+                            soundPlayback.play(sound())
+                            result.success(null)
+                        }
+                        "stopPreview" -> {
+                            soundPlayback.close()
+                            result.success(null)
+                        }
+                        else -> result.notImplemented()
+                    }
+                } catch (exception: RuntimeException) {
+                    result.error("timer_sound", exception.message, null)
+                }
+            }
+        }
+        openTodayPending = handleAlarmIntent(intent)
+        alarmChannel = MethodChannel(messenger, "dev.sadhana.diary/alarms").also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                try {
+                    val russian = call.argument<Boolean>("russian") == true
+                    when (call.method) {
+                        "consumeOpenToday" -> {
+                            val openToday = openTodayPending
+                            openTodayPending = false
+                            result.success(openToday)
+                        }
+                        "permissions" -> result.success(mapOf(
+                            "exact" to WakeAlarm.canSchedule(this),
+                            "notifications" to PracticeAlarmService.notificationsEnabled(this, russian)
+                        ))
+                        "openExactSettings" -> {
+                            openExactAlarmSettings()
+                            result.success(null)
+                        }
+                        "enableNotifications" -> enableAlarmNotifications(result)
+                        else -> result.notImplemented()
+                    }
+                } catch (exception: Exception) {
+                    result.error("practice_alarm", exception.message, null)
+                }
+            }
+        }
     }
 
-    private fun backupUri(value: String?): Uri =
-        Uri.parse(requireNotNull(value)).also { require(it.scheme == "content") }
+    private fun changePracticeAlarm(database: DiaryDatabase, call: MethodCall): List<Map<String, Any>> {
+        val id = call.argument<String>("id")
+        when (call.method) {
+            "savePracticeAlarm" -> {
+                val practices = requireNotNull(call.argument<List<Map<String, String>>>("practices"))
+                database.savePracticeAlarm(PracticeAlarm(
+                    id ?: UUID.randomUUID().toString(),
+                    requireNotNull(call.argument<Int>("minute")),
+                    requireNotNull(call.argument<Int>("weekdays")),
+                    requireNotNull(call.argument<Boolean>("enabled")),
+                    practices.map { AlarmPractice(it.getValue("id"), it.getValue("ru"), it.getValue("en")) },
+                    call.argument<Int>("ringMinutes") ?: PracticeAlarm.DEFAULT_RING_MINUTES,
+                    call.argument<String>("sound")?.let { requireNotNull(TimerSound.find(it)) }
+                        ?: TimerSoundKind.FINISH.defaultSound
+                ))
+            }
+            "setPracticeAlarmEnabled" -> {
+                val alarm = database.practiceAlarms().first { it.id == id }
+                database.savePracticeAlarm(alarm.copy(enabled = requireNotNull(call.argument<Boolean>("enabled"))))
+            }
+            "deletePracticeAlarm" -> database.removePracticeAlarm(requireNotNull(id))
+        }
+        PracticeAlarmScheduler.refresh(this, database)
+        return database.practiceAlarms().map { it.toMap() }
+    }
 
-    @Suppress("DEPRECATION")
-    private fun pickBackupFile(export: Boolean, result: MethodChannel.Result) {
-        if (backupPickerResult != null) {
-            result.error("backup_picker_busy", null, null)
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (handleAlarmIntent(intent)) {
+            openTodayPending = true
+            alarmChannel?.invokeMethod("openToday", null)
+        }
+    }
+
+    private fun handleAlarmIntent(intent: Intent?): Boolean = when (intent?.action) {
+        PracticeAlarmScheduler.OPEN_RINGING_ALARM -> {
+            stopService(Intent(this, PracticeAlarmService::class.java))
+            true
+        }
+        PracticeAlarmScheduler.OPEN_TODAY -> true
+        else -> false
+    }
+
+    private fun openExactAlarmSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !WakeAlarm.canSchedule(this)) {
+            startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.fromParts("package", packageName, null)))
+        }
+    }
+
+    private fun enableAlarmNotifications(result: MethodChannel.Result) {
+        val state = getPreferences(MODE_PRIVATE)
+        val permission = Manifest.permission.POST_NOTIFICATIONS
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED &&
+            (!state.getBoolean("asked_alarm_notifications", false) ||
+                shouldShowRequestPermissionRationale(permission))
+        ) {
+            check(notificationPermissionResult == null)
+            state.edit().putBoolean("asked_alarm_notifications", true).apply()
+            notificationPermissionResult = result
+            requestPermissions(arrayOf(permission), ALARM_NOTIFICATIONS_REQUEST)
             return
         }
+        val manager = getSystemService(NotificationManager::class.java)
+        val settings = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.areNotificationsEnabled() ->
+                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                    .putExtra(Settings.EXTRA_CHANNEL_ID, PracticeAlarmService.CHANNEL_ID)
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ->
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+        }
+        startActivity(settings)
+        result.success(null)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == ALARM_NOTIFICATIONS_REQUEST) {
+            notificationPermissionResult?.success(null)
+            notificationPermissionResult = null
+        }
+    }
+
+    private fun documentUri(value: String?): Uri =
+        Uri.parse(requireNotNull(value)).also { require(it.scheme == "content") }
+
+    private fun pickBackupFile(export: Boolean, result: MethodChannel.Result) {
         val intent = if (export) {
             Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                 type = "application/vnd.sqlite3"
@@ -158,23 +325,38 @@ class MainActivity : FlutterActivity() {
         } else {
             Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "*/*" }
         }
+        pickDocument(intent, BACKUP_FILE_REQUEST, result)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun pickDocument(intent: Intent, request: Int, result: MethodChannel.Result) {
+        if (documentPickerResult != null) {
+            result.error("document_picker_busy", null, null)
+            return
+        }
         intent.addCategory(Intent.CATEGORY_OPENABLE)
-        backupPickerResult = result
+        documentPickerResult = result
         try {
-            startActivityForResult(intent, BACKUP_FILE_REQUEST)
+            startActivityForResult(intent, request)
         } catch (exception: Exception) {
-            backupPickerResult = null
-            result.error("backup_picker", exception.message, null)
+            documentPickerResult = null
+            result.error("document_picker", exception.message, null)
         }
     }
 
     @Deprecated("Android document picker result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == BACKUP_FILE_REQUEST) {
-            val result = backupPickerResult
-            backupPickerResult = null
-            result?.success(if (resultCode == RESULT_OK) data?.data?.toString() else null)
+        if (requestCode == BACKUP_FILE_REQUEST || requestCode == AUDIO_FILE_REQUEST) {
+            val result = documentPickerResult
+            documentPickerResult = null
+            val selection = if (resultCode != RESULT_OK || data == null) null else when (requestCode) {
+                AUDIO_FILE_REQUEST -> data.clipData?.let { clip ->
+                    List(clip.itemCount) { clip.getItemAt(it).uri.toString() }
+                } ?: listOfNotNull(data.data?.toString())
+                else -> data.data?.toString()
+            }
+            result?.success(selection)
         }
     }
 
@@ -183,12 +365,13 @@ class MainActivity : FlutterActivity() {
         val startedAt = SystemClock.elapsedRealtime()
         require(interval == null || interval in 1..IntervalTickWave.MAX_INTERVAL_SECONDS)
         require(wakeMinutes == null || wakeMinutes > 0)
+        val hasAudio = practiceAudio.paths(practiceId).isNotEmpty()
         WakeAlarm.cancel(this)
         try {
             practiceTimer.start(practiceId, startedAt)
             if (wakeMinutes != null) WakeAlarm.schedule(this, startedAt + wakeMinutes * 60_000L)
-            if (interval != null) {
-                val intent = IntervalTimerService.intent(this, startedAt, interval, russian)
+            if (interval != null || hasAudio) {
+                val intent = IntervalTimerService.intent(this, startedAt, interval, russian, practiceId)
                 checkNotNull(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     startForegroundService(intent)
                 } else {
@@ -208,14 +391,21 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
-        backupPickerResult?.success(null)
-        backupPickerResult = null
+        documentPickerResult?.success(null)
+        documentPickerResult = null
+        notificationPermissionResult?.success(null)
+        notificationPermissionResult = null
         databaseChannel?.setMethodCallHandler(null)
         timerChannel?.setMethodCallHandler(null)
+        alarmChannel?.setMethodCallHandler(null)
+        soundChannel?.setMethodCallHandler(null)
+        soundPlayback.close()
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
     private companion object {
         const val BACKUP_FILE_REQUEST = 747
+        const val AUDIO_FILE_REQUEST = 748
+        const val ALARM_NOTIFICATIONS_REQUEST = 749
     }
 }

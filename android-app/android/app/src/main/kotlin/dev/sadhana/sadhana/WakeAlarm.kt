@@ -5,8 +5,6 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.media.AudioAttributes
-import android.media.RingtoneManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -17,7 +15,7 @@ import java.util.UUID
 
 internal object WakeAlarm {
     private const val TOKEN = "token"
-    private const val SOUND_MS = 6_000L
+    private const val PLAYBACK_TIMEOUT_MS = 6_000L
     private var stopSound: (() -> Unit)? = null
 
     fun canSchedule(context: Context): Boolean =
@@ -64,14 +62,7 @@ internal object WakeAlarm {
             if (state.getString(TOKEN, null) != token) return
             state.edit().remove(TOKEN).apply()
 
-            val ringtone = try {
-                RingtoneManager.getRingtone(
-                    context, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ) ?: return
-            } catch (exception: RuntimeException) {
-                Log.e("WakeAlarm", "Could not load the alarm sound", exception)
-                return
-            }
+            val playback = TimerSoundPlayback(context)
             val handler = Handler(Looper.getMainLooper())
             val wakeLock = context.getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Sadhana:wakeAlarm")
@@ -79,7 +70,7 @@ internal object WakeAlarm {
             val finish = Runnable {
                 stopSound = null
                 try {
-                    ringtone.stop()
+                    playback.close()
                 } finally {
                     if (wakeLock.isHeld) wakeLock.release()
                     pending.finish()
@@ -90,17 +81,13 @@ internal object WakeAlarm {
                 finish.run()
             }
             try {
-                wakeLock.acquire(SOUND_MS + 1_000)
-                ringtone.audioAttributes = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) ringtone.isLooping = true
-                ringtone.play()
-                handler.postDelayed(finish, SOUND_MS)
+                wakeLock.acquire(PLAYBACK_TIMEOUT_MS + 1_000)
+                handler.postDelayed(finish, PLAYBACK_TIMEOUT_MS)
+                val sound = TimerSoundSettings(context).selected(TimerSoundKind.FINISH)
+                playback.play(sound) { stopSound?.invoke() }
             } catch (exception: RuntimeException) {
                 Log.e("WakeAlarm", "Could not play the alarm sound", exception)
-                finish.run()
+                stopSound?.invoke()
             }
         }
     }

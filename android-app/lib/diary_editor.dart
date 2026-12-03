@@ -356,8 +356,11 @@ class TimerScreen extends StatefulWidget {
     required this.store,
     required this.settings,
     required this.onSettingsChanged,
+    this.audioNames = const [],
+    this.onAudioChanged,
     this.resuming = false,
     this.initialElapsed = 0,
+    this.preserveSessionOnDispose,
     super.key,
   });
 
@@ -365,8 +368,11 @@ class TimerScreen extends StatefulWidget {
   final DiaryStore store;
   final TimerSettings settings;
   final ValueChanged<TimerSettings> onSettingsChanged;
+  final List<String> audioNames;
+  final ValueChanged<List<String>>? onAudioChanged;
   final bool resuming;
   final int initialElapsed;
+  final bool Function()? preserveSessionOnDispose;
 
   @override
   State<TimerScreen> createState() => _TimerScreenState();
@@ -379,6 +385,7 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
   late bool _ticksEnabled =
       widget.practice.supportsTicks && widget.settings.ticksEnabled;
   late bool _wakeEnabled = widget.settings.wakeEnabled;
+  late List<String> _audioNames = widget.audioNames;
   Timer? _pulse;
   late int _elapsedSeconds = widget.initialElapsed;
   late bool _running = widget.resuming;
@@ -510,6 +517,23 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _showAudio() {
+    final onAudioChanged = widget.onAudioChanged;
+    return showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => _PracticeAudioDialog(
+        store: widget.store,
+        practiceId: widget.practice.id,
+        names: _audioNames,
+        onChanged: (names) {
+          onAudioChanged?.call(names);
+          if (mounted) setState(() => _audioNames = names);
+        },
+      ),
+    );
+  }
+
   void _showTimerError() {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -547,7 +571,7 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _pulse?.cancel();
-    if (_running) {
+    if (_running && widget.preserveSessionOnDispose?.call() != true) {
       unawaited(
         widget.store.finishTimer().then<void>((_) {}, onError: (Object _) {}),
       );
@@ -572,6 +596,18 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
+          actions: [
+            if (!running)
+              IconButton(
+                tooltip: context.textFor('Аудио практики', 'Practice audio'),
+                onPressed: editable ? _showAudio : null,
+                icon: Icon(
+                  _audioNames.isEmpty
+                      ? Icons.audio_file_outlined
+                      : Icons.audio_file,
+                ),
+              ),
+          ],
         ),
         body: SafeArea(
           top: false,
@@ -711,4 +747,102 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
       ),
     );
   }
+}
+
+class _PracticeAudioDialog extends StatefulWidget {
+  const _PracticeAudioDialog({
+    required this.store,
+    required this.practiceId,
+    required this.names,
+    required this.onChanged,
+  });
+
+  final DiaryStore store;
+  final String practiceId;
+  final List<String> names;
+  final ValueChanged<List<String>> onChanged;
+
+  @override
+  State<_PracticeAudioDialog> createState() => _PracticeAudioDialogState();
+}
+
+class _PracticeAudioDialogState extends State<_PracticeAudioDialog> {
+  late List<String> _names = widget.names;
+  bool _busy = false;
+  bool _failed = false;
+
+  Future<void> _changeAudio({int? removeIndex}) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _failed = false;
+    });
+    final onChanged = widget.onChanged;
+    try {
+      final names = removeIndex == null
+          ? await widget.store.pickPracticeAudio(widget.practiceId)
+          : await widget.store.removePracticeAudio(
+              widget.practiceId,
+              removeIndex,
+            );
+      if (names == null) return;
+      onChanged(names);
+      if (mounted) setState(() => _names = names);
+    } on PlatformException {
+      if (mounted) setState(() => _failed = true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_busy,
+    child: AlertDialog(
+      scrollable: true,
+      title: Text(context.textFor('Аудио практики', 'Practice audio')),
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            context.textFor(
+              'Файлы проигрываются по очереди и по кругу, пока работает таймер.',
+              'Files play in order and repeat while the timer is running.',
+            ),
+          ),
+          for (final (index, name) in _names.indexed)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(name, maxLines: 2, overflow: TextOverflow.ellipsis),
+              trailing: IconButton(
+                tooltip: context.textFor('Убрать $name', 'Remove $name'),
+                onPressed: _busy
+                    ? null
+                    : () => _changeAudio(removeIndex: index),
+                icon: const Icon(Icons.remove_circle_outline),
+              ),
+            ),
+          if (_busy) const LinearProgressIndicator(),
+          if (_failed)
+            Text(
+              context.textFor(
+                'Не удалось обновить список аудиофайлов.',
+                'Could not update the audio files.',
+              ),
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => _changeAudio(),
+          child: Text(context.textFor('Добавить файлы', 'Add files')),
+        ),
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(),
+          child: Text(context.textFor('Готово', 'Done')),
+        ),
+      ],
+    ),
+  );
 }

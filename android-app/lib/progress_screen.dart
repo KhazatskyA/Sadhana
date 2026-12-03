@@ -42,6 +42,7 @@ class ProgressScreen extends StatefulWidget {
     required this.day,
     required this.entries,
     required this.formulas,
+    this.regularity = const {},
     this.catalog,
     super.key,
   });
@@ -49,6 +50,7 @@ class ProgressScreen extends StatefulWidget {
   final DateTime day;
   final List<DiaryEntry> entries;
   final Map<String, PointsFormula> formulas;
+  final Map<(String, String), int> regularity;
   final Map<String, Practice>? catalog;
 
   @override
@@ -107,6 +109,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
       widget.formulas,
       practiceId: _selected.isEmpty ? null : _selected,
       catalog: catalog,
+      regularity: widget.regularity,
     );
     final values = List.generate(
       _viewport.totalDays,

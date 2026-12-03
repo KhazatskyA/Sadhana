@@ -8,13 +8,12 @@ import android.os.SystemClock
 import android.util.Log
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
-import kotlin.math.PI
-import kotlin.math.sin
 
 /** One continuous media stream. The sample positions set the tick cadence. */
 internal class IntervalTickAudio(
     private val startedAt: Long,
     private val intervalSeconds: Long,
+    private val pulse: ShortArray,
     private val onFailure: (IntervalTickAudio, RuntimeException) -> Unit
 ) {
     private val lock = ReentrantLock()
@@ -42,7 +41,7 @@ internal class IntervalTickAudio(
                 val wave = lock.withLock {
                     if (closed) return
                     val elapsed = SystemClock.elapsedRealtime() - startedAt
-                    val wave = IntervalTickWave(intervalSeconds, elapsed)
+                    val wave = IntervalTickWave(intervalSeconds, elapsed, pulse)
                     output.play()
                     track = output
                     wave
@@ -113,13 +112,13 @@ internal class IntervalTickAudio(
     }
 }
 
-internal class IntervalTickWave(intervalSeconds: Long, elapsedMillis: Long) {
+internal class IntervalTickWave(intervalSeconds: Long, elapsedMillis: Long, private val pulse: ShortArray) {
     val intervalFrames = intervalSeconds * SAMPLE_RATE
     val firstTickFrame = intervalFrames - (elapsedMillis % (intervalSeconds * 1_000)) * (SAMPLE_RATE / 1_000)
     private var nextTick = firstTickFrame
     private var position = 0L
 
-    // Chunks are shorter than the minimum one-second interval, so at most one tick overlaps each.
+    // The clips last at most half a second, so at most one tick overlaps each 100 ms chunk.
     fun fill(chunk: ShortArray) {
         chunk.fill(0)
         val end = position + chunk.size
@@ -136,13 +135,5 @@ internal class IntervalTickWave(intervalSeconds: Long, elapsedMillis: Long) {
         const val SAMPLE_RATE = 16_000
         const val CHUNK_FRAMES = SAMPLE_RATE / 10
         const val MAX_INTERVAL_SECONDS = Long.MAX_VALUE / (SAMPLE_RATE * 2)
-
-        private const val PULSE_FRAMES = SAMPLE_RATE * 40 / 1_000
-        private const val FADE_FRAMES = SAMPLE_RATE * 3 / 1_000
-        private val pulse = ShortArray(PULSE_FRAMES) { frame ->
-            val envelope = minOf(frame, PULSE_FRAMES - 1 - frame, FADE_FRAMES).toDouble() / FADE_FRAMES
-            val time = frame.toDouble() / SAMPLE_RATE
-            (6_000 * envelope * (sin(2 * PI * 400 * time) + sin(2 * PI * 1_200 * time))).toInt().toShort()
-        }
     }
 }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import io.flutter.plugin.common.MethodCall
+import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -61,9 +62,7 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
         val active = readableDatabase.rawQuery("SELECT id FROM active", null).use { cursor ->
             buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
         }
-        val settings = readableDatabase.rawQuery("SELECT key, value FROM settings", null).use { cursor ->
-            buildMap { while (cursor.moveToNext()) put(cursor.getString(0), cursor.getString(1)) }
-        }
+        val settings = settings()
         return mapOf(
             "active" to active,
             "language" to settings["language"],
@@ -117,6 +116,66 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
         writableDatabase.replaceOrThrow("settings", null, values)
     }
 
+    fun setting(key: String): String? = readableDatabase.rawQuery(
+        "SELECT value FROM settings WHERE key = ?", arrayOf(key)
+    ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+
+    private fun settings(prefix: String? = null): Map<String, String> = readableDatabase.query(
+        "settings", arrayOf("key", "value"), prefix?.let { "key GLOB ?" },
+        prefix?.let { arrayOf("$it*") }, null, null, null
+    ).use { cursor ->
+        buildMap { while (cursor.moveToNext()) put(cursor.getString(0), cursor.getString(1)) }
+    }
+
+    fun practiceOverrides() = settings("practice:").mapNotNull { (key, value) ->
+        readPractice(key.removePrefix("practice:"), value)
+    }
+
+    fun practiceAlarms() = settings(PracticeAlarm.PREFIX).mapNotNull { (key, value) ->
+        PracticeAlarm.read(key.removePrefix(PracticeAlarm.PREFIX), value)
+    }.sortedBy { it.minute }
+
+    fun savePracticeAlarm(alarm: PracticeAlarm) = changePracticeAlarm {
+        setSetting(PracticeAlarm.PREFIX + alarm.id, alarm.toJson().toString())
+    }
+
+    fun removePracticeAlarm(id: String) = changePracticeAlarm {
+        writableDatabase.delete("settings", "key = ?", arrayOf(PracticeAlarm.PREFIX + id))
+    }
+
+    private fun changePracticeAlarm(change: () -> Unit) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            change()
+            regularitySchedule()
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun regularitySchedule(): Map<String, Map<String, Int>> {
+        val today = dayKey(System.currentTimeMillis(), TimeZone.getDefault())
+        val history = settings(REGULARITY_SCHEDULE_PREFIX).mapNotNull { (key, value) ->
+            val day = key.removePrefix(REGULARITY_SCHEDULE_PREFIX)
+            readRegularitySchedule(day, value)?.let { day to it }
+        }.toMap()
+        val archived = practiceOverrides().associate { it["id"] to it["archived"] }
+        val weekdays = buildMap<String, Int> {
+            for (alarm in practiceAlarms().filter { it.enabled }) {
+                for ((id) in alarm.practices) {
+                    if (archived[id] == true || id.startsWith("custom_") && id !in archived) continue
+                    put(id, (get(id) ?: 0) or alarm.weekdays)
+                }
+            }
+        }
+        val previous = history.keys.filter { it <= today }.maxOrNull()?.let { history[it] }.orEmpty()
+        if (previous == weekdays) return history
+        setSetting(REGULARITY_SCHEDULE_PREFIX + today, JSONObject(weekdays).toString())
+        return history + (today to weekdays)
+    }
+
     fun setTimerSettings(id: String, settings: Map<String, Any>) {
         val value = JSONObject(settings).toString()
         require(readTimerSettings(id, value) != null)
@@ -156,6 +215,7 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
             setSetting("practice:$id", value)
             if (practice["archived"] == true) setActive(id, false)
             else if (existingId == null) setActive(id, true)
+            regularitySchedule()
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -176,6 +236,11 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
 
     fun entries(first: String, last: String): List<Map<String, Any?>> =
         queryEntries("day BETWEEN ? AND ?", arrayOf(first, last))
+
+    fun progress(through: String): Map<String, Any> = mapOf(
+        "schedules" to regularitySchedule(),
+        "entries" to queryEntries("day <= ?", arrayOf(through))
+    )
 
     fun practiceEntries(id: String): List<Map<String, Any?>> =
         queryEntries("practice_id = ?", arrayOf(id))
@@ -248,6 +313,29 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
 
     private fun dayKey(now: Long, zone: TimeZone): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply { timeZone = zone }.format(Date(now))
+}
+
+internal const val REGULARITY_SCHEDULE_PREFIX = "regularity_schedule:"
+private val scheduleDayPattern = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+internal fun readRegularitySchedule(day: String, value: String): Map<String, Int>? {
+    val date = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply {
+        isLenient = false
+        timeZone = TimeZone.getTimeZone("UTC")
+    }
+    if (!scheduleDayPattern.matches(day) || date.parse(day, ParsePosition(0)) == null) return null
+    return try {
+        val schedule = JSONObject(value)
+        buildMap {
+            for (id in schedule.keys()) {
+                val weekdays = schedule.get(id)
+                if (id.isBlank() || weekdays !is Int || weekdays !in 1..127) return null
+                put(id, weekdays)
+            }
+        }
+    } catch (_: JSONException) {
+        null
+    }
 }
 
 internal fun validPointsFormula(source: String, coefficient: Double): Boolean =

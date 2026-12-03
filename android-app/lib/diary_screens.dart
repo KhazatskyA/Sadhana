@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
 import 'diary.dart';
 import 'diary_editor.dart';
@@ -210,6 +211,7 @@ class TodayScreen extends StatelessWidget {
   const TodayScreen({
     required this.day,
     required this.entries,
+    required this.regularity,
     required this.active,
     required this.catalog,
     required this.onCatalog,
@@ -222,6 +224,7 @@ class TodayScreen extends StatelessWidget {
 
   final DateTime day;
   final List<DiaryEntry> entries;
+  final Map<String, int> regularity;
   final Set<String> active;
   final Map<String, Practice> catalog;
   final VoidCallback onCatalog;
@@ -336,38 +339,10 @@ class TodayScreen extends StatelessWidget {
                       onPressed: () => onNew(practice),
                       icon: Icon(Icons.add_rounded, color: colors.primary),
                     ),
-                    IconButton(
-                      tooltip: context.textFor(
-                        'Записи практики',
-                        'Practice entries',
-                      ),
+                    _PracticeCount(
+                      count: counts[practice.id] ?? 0,
+                      regularity: regularity[practice.id],
                       onPressed: () => onPracticeEntries(practice),
-                      icon: Container(
-                        width: 32,
-                        height: 32,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: switch (counts[practice.id] ?? 0) {
-                            0 => Colors.red.shade700,
-                            1 => Colors.yellow.shade600,
-                            _ => Colors.green.shade700,
-                          },
-                        ),
-                        child: Text(
-                          '${counts[practice.id] ?? 0}',
-                          semanticsLabel: context.textFor(
-                            'Выполнений сегодня: ${counts[practice.id] ?? 0}',
-                            'Completions today: ${counts[practice.id] ?? 0}',
-                          ),
-                          style: theme.textTheme.labelLarge?.copyWith(
-                            color: counts[practice.id] == 1
-                                ? Colors.black
-                                : Colors.white,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
                     ),
                   ],
                 ),
@@ -389,6 +364,82 @@ class TodayScreen extends StatelessWidget {
           ),
         ...entryCards(context, entries, catalog, onEntry),
       ],
+    );
+  }
+}
+
+class _PracticeCount extends StatelessWidget {
+  const _PracticeCount({
+    required this.count,
+    required this.regularity,
+    required this.onPressed,
+  });
+
+  final int count;
+  final int? regularity;
+  final VoidCallback onPressed;
+
+  Color _ringColor(int coefficient) =>
+      HSLColor.fromAHSL(1, (coefficient - 1) * 120 / 9, 0.82, 0.42).toColor();
+
+  @override
+  Widget build(BuildContext context) {
+    final coefficient = regularity;
+    final value = coefficient == null
+        ? null
+        : NumberFormat.decimalPatternDigits(
+            locale: context.language,
+            decimalDigits: 1,
+          ).format(coefficient / 10);
+    final badge = Container(
+      width: 32,
+      height: 32,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: switch (count) {
+          0 => Colors.red.shade700,
+          1 => Colors.yellow.shade600,
+          _ => Colors.green.shade700,
+        },
+      ),
+      child: Text(
+        '$count',
+        semanticsLabel: context.textFor(
+          'Выполнений сегодня — $count',
+          'Completions today — $count',
+        ),
+        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+          color: count == 1 ? Colors.black : Colors.white,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+    return IconButton(
+      tooltip: value == null
+          ? context.textFor('Записи практики', 'Practice entries')
+          : context.textFor(
+              'Записи практики\nКоэффициент регулярности — $value',
+              'Practice entries\nRegularity coefficient — $value',
+            ),
+      onPressed: onPressed,
+      icon: SizedBox.square(
+        dimension: 44,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(
+              width: 3,
+              color: coefficient == null
+                  ? Colors.transparent
+                  : _ringColor(coefficient),
+            ),
+          ),
+          child: badge,
+        ),
+      ),
     );
   }
 }

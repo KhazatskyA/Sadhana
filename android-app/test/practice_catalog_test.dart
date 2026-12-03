@@ -45,6 +45,8 @@ void main() {
             ];
           case 'entries':
             return entries;
+          case 'progress':
+            return {'entries': entries, 'schedules': {}};
           case 'save':
             final row = Map<Object?, Object?>.from(call.arguments as Map);
             final entry = {

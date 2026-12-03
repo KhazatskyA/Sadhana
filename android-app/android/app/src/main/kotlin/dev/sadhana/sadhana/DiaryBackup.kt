@@ -158,6 +158,10 @@ internal class DiaryBackup(private val database: DiaryDatabase) {
         key.startsWith("wake_minutes:") -> value.toIntOrNull()?.let { it > 0 } == true
         key.startsWith("timer_settings:") -> readTimerSettings(key.removePrefix("timer_settings:"), value) != null
         key.startsWith("practice:") -> readPractice(key.removePrefix("practice:"), value) != null
+        key.startsWith(PracticeAlarm.PREFIX) ->
+            PracticeAlarm.read(key.removePrefix(PracticeAlarm.PREFIX), value) != null
+        key.startsWith(REGULARITY_SCHEDULE_PREFIX) ->
+            readRegularitySchedule(key.removePrefix(REGULARITY_SCHEDULE_PREFIX), value) != null
         key.startsWith("points_formula:") -> try {
             val formula = JSONObject(value)
             validPointsFormula(formula.getString("source"), formula.getDouble("coefficient"))

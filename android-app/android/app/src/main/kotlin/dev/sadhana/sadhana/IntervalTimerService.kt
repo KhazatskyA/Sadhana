@@ -15,33 +15,61 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
+import android.widget.Toast
 
 class IntervalTimerService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val practiceTimer by lazy { PracticeTimer(applicationContext) }
+    private val practiceAudio by lazy { PracticeAudio(applicationContext) }
     private var mediaSession: MediaSession? = null
     private var playback: IntervalTickAudio? = null
-    private var startedAt = 0L
+    private var audioPlayback: PracticeAudioPlayback? = null
+    private var startedAt = -1L
     private var intervalSeconds = 0L
+    private var tickSamples = shortArrayOf()
 
-    private val retryPlayback = Runnable { startPlayback() }
+    private val retryPlayback = Runnable { startTickPlayback() }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val start = intent?.getLongExtra("startedAt", -1L) ?: -1L
         val interval = intent?.getLongExtra("intervalSeconds", 0L) ?: 0L
+        val russian = intent?.getBooleanExtra("russian", false) == true
         try {
-            startForeground(NOTIFICATION_ID, notification(intent?.getBooleanExtra("russian", false) == true))
-            if (start != practiceTimer.startedAt() || interval !in 1..IntervalTickWave.MAX_INTERVAL_SECONDS) {
-                if (playback == null) stopSelf(startId)
+            val paths = intent?.getStringExtra("practiceId")?.let(practiceAudio::paths)
+                ?: listOfNotNull(intent?.getStringExtra("audioPath"))
+            startForeground(NOTIFICATION_ID, notification(russian, paths.isNotEmpty()))
+            if (start != practiceTimer.startedAt() || interval !in 0..IntervalTickWave.MAX_INTERVAL_SECONDS ||
+                (interval == 0L && paths.isEmpty())
+            ) {
+                if (startedAt == -1L) stopSelf(startId)
                 return START_NOT_STICKY
             }
-            if (playback == null || startedAt != start || intervalSeconds != interval) {
+            if (startedAt != start) {
+                closePlayback()
                 startedAt = start
                 intervalSeconds = interval
-                startPlayback()
+                if (interval > 0) {
+                    val sound = TimerSoundSettings(this).selected(TimerSoundKind.TICK)
+                    tickSamples = sound.tickSamples(this)
+                    startTickPlayback()
+                }
+                if (paths.isNotEmpty()) {
+                    audioPlayback = PracticeAudioPlayback(this, paths, { practiceTimer.startedAt() == start }) { error ->
+                        Log.e(TAG, "Could not play practice audio", error)
+                        audioPlayback?.close()
+                        audioPlayback = null
+                        if (practiceTimer.startedAt() == start) {
+                            val message = if (russian) "Не удалось воспроизвести аудио практики."
+                                else "Could not play practice audio."
+                            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                        }
+                        if (interval == 0L) stopSelf(startId)
+                    }
+                    audioPlayback?.start()
+                }
             }
         } catch (exception: RuntimeException) {
-            Log.e(TAG, "Could not start the interval timer", exception)
+            Log.e(TAG, "Could not start timer playback", exception)
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -49,7 +77,7 @@ class IntervalTimerService : Service() {
         return START_REDELIVER_INTENT
     }
 
-    private fun startPlayback() {
+    private fun startTickPlayback() {
         handler.removeCallbacks(retryPlayback)
         playback?.close()
         playback = null
@@ -57,7 +85,7 @@ class IntervalTimerService : Service() {
             stopSelf()
             return
         }
-        playback = IntervalTickAudio(startedAt, intervalSeconds) { failed, error ->
+        playback = IntervalTickAudio(startedAt, intervalSeconds, tickSamples) { failed, error ->
             handler.post {
                 if (playback === failed) {
                     Log.w(TAG, "Recreating the interval audio stream", error)
@@ -68,8 +96,12 @@ class IntervalTimerService : Service() {
     }
 
     @Suppress("DEPRECATION")
-    private fun notification(russian: Boolean): Notification {
-        val title = if (russian) "Интервальный таймер" else "Interval timer"
+    private fun notification(russian: Boolean, hasAudio: Boolean): Notification {
+        val title = if (hasAudio) {
+            if (russian) "Аудио практики" else "Practice audio"
+        } else {
+            if (russian) "Интервальный таймер" else "Interval timer"
+        }
         val content = if (russian) "Таймер запущен" else "Timer is running"
         val openApp = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java).apply {
@@ -86,7 +118,7 @@ class IntervalTimerService : Service() {
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(
-                NotificationChannel(CHANNEL, title, NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CHANNEL, if (russian) "Звук таймера" else "Timer audio", NotificationManager.IMPORTANCE_LOW)
             )
             Notification.Builder(this, CHANNEL)
         } else {
@@ -102,10 +134,16 @@ class IntervalTimerService : Service() {
             .build()
     }
 
-    override fun onDestroy() {
+    private fun closePlayback() {
         handler.removeCallbacks(retryPlayback)
         playback?.close()
         playback = null
+        audioPlayback?.close()
+        audioPlayback = null
+    }
+
+    override fun onDestroy() {
+        closePlayback()
         mediaSession?.release()
         super.onDestroy()
     }
@@ -117,10 +155,11 @@ class IntervalTimerService : Service() {
         private const val CHANNEL = "interval_timer"
         private const val NOTIFICATION_ID = 1
 
-        fun intent(context: Context, startedAt: Long, intervalSeconds: Long, russian: Boolean): Intent =
+        fun intent(context: Context, startedAt: Long, intervalSeconds: Long?, russian: Boolean, practiceId: String? = null): Intent =
             Intent(context, IntervalTimerService::class.java)
                 .putExtra("startedAt", startedAt)
-                .putExtra("intervalSeconds", intervalSeconds)
+                .putExtra("intervalSeconds", intervalSeconds ?: 0L)
                 .putExtra("russian", russian)
+                .putExtra("practiceId", practiceId)
     }
 }

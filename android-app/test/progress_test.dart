@@ -84,6 +84,110 @@ void main() {
     );
   });
 
+  test(
+    'regularity counts past misses and one completion per scheduled day',
+    () {
+      final entries = [
+        entry('lesson_2', day: '2026-11-01'),
+        entry('lesson_2', day: '2026-11-16'),
+        entry('lesson_2', day: '2026-11-16'),
+        entry('laughter', day: '2026-11-16'),
+      ];
+      final regularity = PracticeRegularity(
+        DateTime.utc(2026, 11, 17),
+        entries,
+        {
+          '2026-11-02': {'lesson_2': 127, 'laughter': 4},
+        },
+      );
+      expect(regularity.current, {'lesson_2': 2, 'laughter': 3});
+      expect(regularity.forEntries, {('lesson_2', '2026-11-16'): 2});
+      expect(dailyPoints(entries, {}, regularity: regularity.forEntries), {
+        '2026-11-01': 9,
+        '2026-11-16': 13,
+      });
+
+      final beforeCompletion = PracticeRegularity(
+        DateTime.utc(2026, 11, 16),
+        [],
+        {
+          '2026-11-02': {'lesson_2': 127},
+        },
+      );
+      expect(beforeCompletion.current, {'lesson_2': 1});
+    },
+  );
+
+  test('pausing a schedule preserves its past and stops counting misses', () {
+    final schedules = {
+      '2026-12-01': {'lesson_2': 127},
+      '2026-12-03': <String, int>{},
+      '2026-12-07': {'lesson_2': 1},
+    };
+    final entries = [
+      entry('lesson_2', day: '2026-12-05'),
+      entry('lesson_2', day: '2026-12-07'),
+      entry('lesson_2', day: '2026-12-08'),
+      entry('lesson_2', day: '2026-12-14', rating: 0),
+      entry('lesson_2', day: '2026-12-21'),
+    ];
+    final regularity = PracticeRegularity(
+      DateTime.utc(2026, 12, 21),
+      entries,
+      schedules,
+    );
+    expect(regularity.current, {'lesson_2': 6});
+    expect(regularity.forEntries, {
+      ('lesson_2', '2026-12-07'): 4,
+      ('lesson_2', '2026-12-14'): 5,
+      ('lesson_2', '2026-12-21'): 6,
+    });
+    final paused = PracticeRegularity(
+      DateTime.utc(2026, 12, 5),
+      entries,
+      schedules,
+    );
+    expect(paused.current, isEmpty);
+    expect(paused.forEntries, isEmpty);
+  });
+
+  test('regularity starts in the middle and stops rising at one', () {
+    final schedules = {
+      '2026-12-01': {'lesson_2': 127},
+    };
+    final firstDay = DateTime.utc(2026, 12, 1);
+    final nextDay = DateTime.utc(2026, 12, 2);
+    expect(PracticeRegularity(firstDay, [], schedules).current, {
+      'lesson_2': 5,
+    });
+    expect(PracticeRegularity(nextDay, [], schedules).current, {'lesson_2': 4});
+
+    final entries = [
+      for (var day = 0; day < 7; day++)
+        entry('lesson_2', day: dayKey(firstDay.add(Duration(days: day)))),
+    ];
+    final streak = PracticeRegularity(
+      DateTime.utc(2026, 12, 7),
+      entries,
+      schedules,
+    );
+    expect(streak.forEntries.values, [6, 7, 8, 9, 10, 10, 10]);
+    expect(streak.current, {'lesson_2': 10});
+  });
+
+  test('regularity multiplies raw points before rounding', () {
+    const formula = PointsFormula(
+      source: PointsSource.completion,
+      coefficient: 0.5,
+    );
+    expect(formula.points(entry('lesson_2', rating: 3), regularity: 3), 0);
+    const larger = PointsFormula(
+      source: PointsSource.completion,
+      coefficient: 5,
+    );
+    expect(larger.points(entry('lesson_2'), regularity: 7), 32);
+  });
+
   test('horizontal viewport anchors pinch and clamps history', () {
     final viewport = ProgressViewport(100);
     expect(viewport.start, 93);
