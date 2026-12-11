@@ -8,7 +8,7 @@ import 'picker_helpers.dart';
 
 void main() {
   testWidgets(
-    'a custom practice keeps logged units and points after deletion',
+    'a bilingual practice keeps logged units and points after catalog deletion',
     (tester) async {
       tester.view.physicalSize = const Size(412, 892);
       tester.view.devicePixelRatio = 1;
@@ -21,6 +21,7 @@ void main() {
       final catalog = <String, Map<Object?, Object?>>{};
       final active = <String>{};
       final entries = <Map<Object?, Object?>>[];
+      var language = 'en';
       messenger.setMockMethodCallHandler(timer, (_) async => null);
       messenger.setMockMethodCallHandler(database, (call) async {
         switch (call.method) {
@@ -28,9 +29,12 @@ void main() {
             return {
               'catalog': catalog.values.toList(),
               'active': active.toList(),
-              'language': 'en',
+              'language': language,
               'interval': 30,
             };
+          case 'setLanguage':
+            language = (call.arguments as Map)['language'] as String;
+            return null;
           case 'savePractice':
             final row = Map<Object?, Object?>.from(call.arguments as Map);
             final id = row['id'] as String? ?? 'custom_test';
@@ -71,6 +75,7 @@ void main() {
 
       Future<void> tap(Finder target) async {
         await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
         await tester.tap(target);
         await tester.pumpAndSettle();
       }
@@ -86,10 +91,25 @@ void main() {
       await tester.pumpWidget(const SadhanaApp());
       await tester.pumpAndSettle();
       await tap(find.byTooltip('Practice catalog'));
-      await tap(find.byTooltip('Add practice'));
+      final add = find.text('Add practice');
+      expect(
+        tester
+            .getSize(
+              find.ancestor(
+                of: add,
+                matching: find.byWidgetPredicate(
+                  (widget) => widget is FilledButton,
+                ),
+              ),
+            )
+            .height,
+        greaterThanOrEqualTo(56),
+      );
+      await tap(add);
       await tap(save);
       expect(find.text('Enter a name'), findsOneWidget);
-      await enter('Name', 'Push-ups');
+      await enter('Russian name', 'Отжимания');
+      await enter('English name', 'Push-ups');
       await tap(find.widgetWithText(SwitchListTile, 'Timer'));
       await tap(find.widgetWithText(SwitchListTile, 'Interval ticks'));
       await tap(find.byType(DropdownButton<PointsSource>));
@@ -101,6 +121,11 @@ void main() {
       await tap(save);
       expect(catalog['custom_test']?['coefficient'], 1.5);
       await tap(find.byType(BackButton));
+      await tap(find.byTooltip('App language'));
+      await tap(find.widgetWithText(CheckedPopupMenuItem<String>, 'Русский'));
+      expect(find.text('Отжимания'), findsOneWidget);
+      await tap(find.byTooltip('Язык приложения'));
+      await tap(find.widgetWithText(CheckedPopupMenuItem<String>, 'English'));
       await tap(find.byTooltip('Open timer'));
       expect(
         tester
@@ -125,10 +150,11 @@ void main() {
       await tap(
         find.descendant(of: card, matching: find.byTooltip('Edit practice')),
       );
-      await enter('Name', 'Strength');
+      await enter('English name', 'Strength');
       await enter('What the number means', 'sets');
       await tap(find.widgetWithText(SwitchListTile, 'Timer'));
       await tap(save);
+      expect(catalog['custom_test']?['ru'], 'Отжимания');
       await tap(find.byType(BackButton));
 
       await tester.pumpWidget(const SizedBox());
@@ -149,10 +175,18 @@ void main() {
       await tap(
         find.descendant(
           of: renamedCard,
-          matching: find.byTooltip('Edit practice'),
+          matching: find.byTooltip('Delete practice'),
         ),
       );
-      await tap(find.text('Delete practice'));
+      await tap(find.widgetWithText(TextButton, 'Cancel'));
+      expect(find.text('Strength'), findsOneWidget);
+      expect(catalog['custom_test']?['archived'], isFalse);
+      await tap(
+        find.descendant(
+          of: renamedCard,
+          matching: find.byTooltip('Delete practice'),
+        ),
+      );
       await tap(find.widgetWithText(FilledButton, 'Delete'));
       expect(find.text('Strength'), findsNothing);
       await tap(find.byType(BackButton));

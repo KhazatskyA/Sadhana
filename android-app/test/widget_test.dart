@@ -46,7 +46,7 @@ void main() {
     },
   );
 
-  testWidgets('catalog selection, localized entry and today editing', (
+  testWidgets('catalog selection and editing entries for today and yesterday', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(412, 892);
@@ -55,7 +55,9 @@ void main() {
 
     const channel = MethodChannel('dev.sadhana.diary/database');
     final messenger = tester.binding.defaultBinaryMessenger;
-    final today = dayKey(calendarDay(DateTime.now()));
+    final day = calendarDay(DateTime.now());
+    final today = dayKey(day);
+    final yesterdayKey = dayKey(day.subtract(const Duration(days: 1)));
     final active = <String>[];
     final rows = <Map<Object?, Object?>>[];
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -91,14 +93,16 @@ void main() {
             rows.add({
               ...values,
               'id': rows.length + 1,
-              'day': today,
+              'day': values['day'] ?? today,
               'saved_at': DateTime.now().millisecondsSinceEpoch,
               'offset_minutes': DateTime.now().timeZoneOffset.inMinutes,
               'measured': values['measured'] == true ? 1 : 0,
             });
           } else {
-            rows.firstWhere((row) => row['id'] == id)['rating'] =
-                values['rating'];
+            rows.firstWhere((row) => row['id'] == id).addAll({
+              ...values,
+              'measured': values['measured'] == true ? 1 : 0,
+            });
           }
           return null;
         case 'delete':
@@ -158,10 +162,11 @@ void main() {
       {
         ...saved,
         'id': 2,
-        'day': dayKey(
-          calendarDay(DateTime.now()).subtract(const Duration(days: 1)),
-        ),
+        'day': yesterdayKey,
         'comment': 'Past entry',
+        'duration_seconds': 7500,
+        'measured': 1,
+        'distance_km': 3,
       },
       {
         ...saved,
@@ -169,29 +174,81 @@ void main() {
         'practice_id': 'kirtan',
         'comment': 'Different practice',
       },
+      {
+        ...saved,
+        'id': 4,
+        'day': dayKey(day.subtract(const Duration(days: 2))),
+        'comment': 'Older entry',
+      },
     ]);
 
     await tap(find.byTooltip('Practice entries'));
     expect(find.text('Past entry'), findsOneWidget);
     expect(find.text('Different practice'), findsNothing);
-    expect(find.byTooltip('Delete entry'), findsOneWidget);
-    await tap(find.byTooltip('Edit entry'));
+    expect(find.byTooltip('Delete entry'), findsNWidgets(2));
+    await tap(find.byKey(const ValueKey(4)));
+    expect(find.text('Practice entry'), findsOneWidget);
+    expect(find.text('Save'), findsNothing);
+    await tap(find.byType(BackButton));
+    await tap(
+      find.descendant(
+        of: find.byKey(const ValueKey(1)),
+        matching: find.byTooltip('Edit entry'),
+      ),
+    );
     await tap(find.widgetWithText(OutlinedButton, '9'));
     await tap(find.widgetWithText(FilledButton, 'Save'));
     expect(saved['rating'], 9);
     expect(find.text('9 / 9'), findsOneWidget);
 
     await tap(find.byType(BackButton));
+    await tap(find.byTooltip('Go to yesterday'));
+    expect(find.text('Yesterday’s entries'), findsOneWidget);
+    expect(find.bySemanticsLabel('Completions yesterday — 1'), findsOneWidget);
+    expect(find.widgetWithText(ListTile, 'Kirtan'), findsNothing);
+    await tap(find.widgetWithText(ListTile, 'Guru Sakash'));
+    await pickNumber(tester, 'Duration', {'whole-1': 6});
+    await pickNumber(tester, 'Distance', {'whole-1': 4});
+    await tap(find.widgetWithText(FilledButton, 'Save'));
+    final yesterday = rows.firstWhere((row) => row['id'] == 2);
+    expect(yesterday['day'], yesterdayKey);
+    expect(yesterday['duration_seconds'], 7560);
+    expect(yesterday['measured'], 1);
+    expect(yesterday['distance_km'], 4);
+    expect(find.text('Yesterday’s entries'), findsOneWidget);
+
+    await tap(find.byTooltip('Log practice'));
+    expect(find.text('New entry'), findsOneWidget);
+    expect(
+      tester.widget<PageHeading>(find.byType(PageHeading)).detail,
+      tester.element(find.byType(PageHeading)).fullDate(previousDay(day)),
+    );
+    await tap(find.widgetWithText(OutlinedButton, '7'));
+    await tap(find.widgetWithText(FilledButton, 'Save'));
+    expect(rows.last['day'], yesterdayKey);
+    expect(rows.last['rating'], 7);
+    expect(rows.last['practice_id'], 'guru_sakash');
+    expect(find.bySemanticsLabel('Completions yesterday — 2'), findsOneWidget);
+
+    await tap(find.byTooltip('Return to today'));
+    expect(find.text('Today’s entries'), findsOneWidget);
+    expect(find.widgetWithText(ListTile, 'Kirtan'), findsOneWidget);
+    expect(find.bySemanticsLabel('Completions today — 1'), findsOneWidget);
+
     await tap(find.byTooltip('App language'));
     await tap(find.widgetWithText(CheckedPopupMenuItem<String>, 'Русский'));
     expect(find.byTooltip('Добавить выполнение'), findsOneWidget);
     await tap(find.byTooltip('Записи практики'));
-    await tap(find.byTooltip('Удалить запись'));
+    final deleteToday = find.descendant(
+      of: find.byKey(const ValueKey(1)),
+      matching: find.byTooltip('Удалить запись'),
+    );
+    await tap(deleteToday);
     await tap(find.text('Отмена'));
-    expect(rows, hasLength(3));
-    await tap(find.byTooltip('Удалить запись'));
+    expect(rows, hasLength(5));
+    await tap(deleteToday);
     await tap(find.widgetWithText(FilledButton, 'Удалить'));
-    expect(rows.map((row) => row['id']), [2, 3]);
+    expect(rows.map((row) => row['id']), [2, 3, 4, 5]);
     expect(find.text('9 / 9'), findsNothing);
     expect(find.text('Past entry'), findsOneWidget);
     await tap(find.byType(BackButton));

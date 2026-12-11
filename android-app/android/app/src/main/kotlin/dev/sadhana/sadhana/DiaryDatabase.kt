@@ -7,7 +7,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import io.flutter.plugin.common.MethodCall
 import java.text.ParsePosition
 import java.text.SimpleDateFormat
-import java.util.Date
+import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
@@ -20,6 +20,7 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
     SQLiteOpenHelper(context, databaseName, null, 2) {
 
     companion object {
+        private const val EDITABLE_ENTRY = "id = ? AND day IN (?, ?)"
         private var instance: DiaryDatabase? = null
 
         @Synchronized
@@ -282,7 +283,6 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
         require(quantity == null || !unitLabel.isNullOrBlank())
         val now = System.currentTimeMillis()
         val timeZone = TimeZone.getDefault()
-        val today = dayKey(now, timeZone)
         val values = ContentValues().apply {
             put("rating", rating)
             put("duration_seconds", call.argument<Number>("duration_seconds")?.toLong())
@@ -294,25 +294,39 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
         }
         val db = writableDatabase
         if (id == null) {
+            val days = editableDays(now, timeZone)
+            val day = call.argument<String>("day") ?: days.first()
+            if (day !in days) throw PastDayException()
             values.put("practice_id", practice)
-            values.put("day", today)
+            values.put("day", day)
             values.put("saved_at", now)
             values.put("offset_minutes", timeZone.getOffset(now) / 60_000)
             db.insertOrThrow("entries", null, values)
-        } else if (db.update("entries", values, "id = ? AND day = ?", arrayOf(id.toString(), today)) != 1) {
+        } else if (db.update("entries", values, EDITABLE_ENTRY, editableEntryArgs(id, now, timeZone)) != 1) {
             throw PastDayException()
         }
     }
 
     fun delete(id: Long) {
-        val today = dayKey(System.currentTimeMillis(), TimeZone.getDefault())
-        if (writableDatabase.delete("entries", "id = ? AND day = ?", arrayOf(id.toString(), today)) != 1) {
+        val args = editableEntryArgs(id, System.currentTimeMillis(), TimeZone.getDefault())
+        if (writableDatabase.delete("entries", EDITABLE_ENTRY, args) != 1) {
             throw PastDayException()
         }
     }
 
-    private fun dayKey(now: Long, zone: TimeZone): String =
-        SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply { timeZone = zone }.format(Date(now))
+    private fun editableEntryArgs(id: Long, now: Long, zone: TimeZone): Array<String> =
+        arrayOf(id.toString(), *editableDays(now, zone))
+
+    private fun editableDays(now: Long, zone: TimeZone): Array<String> =
+        arrayOf(dayKey(now, zone), dayKey(now, zone, offsetDays = -1))
+
+    private fun dayKey(now: Long, zone: TimeZone, offsetDays: Int = 0): String {
+        val day = Calendar.getInstance(zone, Locale.ROOT).apply {
+            timeInMillis = now
+            add(Calendar.DAY_OF_MONTH, offsetDays)
+        }
+        return SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply { timeZone = zone }.format(day.time)
+    }
 }
 
 internal const val REGULARITY_SCHEDULE_PREFIX = "regularity_schedule:"

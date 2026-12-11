@@ -43,21 +43,35 @@ class _CatalogScreenState extends State<CatalogScreen> {
         builder: (_) => PracticeEditor(
           practice: practice,
           hasFormulaOverride: _formulas.containsKey(practice?.id),
-          onSave: (changes) async {
-            final saved = await widget.onPracticeSaved(changes);
-            if (!mounted) return;
-            setState(() {
-              _catalog[saved.id] = saved;
-              if (saved.archived) {
-                _selection.remove(saved.id);
-              } else if (practice == null) {
-                _selection.add(saved.id);
-              }
-            });
-          },
+          onSave: _savePractice,
         ),
       ),
     );
+  }
+
+  Future<void> _savePractice(Practice changes) async {
+    final saved = await widget.onPracticeSaved(changes);
+    if (!mounted) return;
+    setState(() {
+      _catalog[saved.id] = saved;
+      if (saved.archived) {
+        _selection.remove(saved.id);
+      } else if (changes.id.isEmpty) {
+        _selection.add(saved.id);
+      }
+    });
+  }
+
+  Future<void> _deletePractice(Practice practice) async {
+    if (!await confirmPracticeDeletion(context, practice) || !mounted) return;
+    setState(() => _pending.add(practice.id));
+    try {
+      await _savePractice(practice.asArchived());
+    } catch (error) {
+      if (mounted) showStorageError(context, error);
+    } finally {
+      if (mounted) setState(() => _pending.remove(practice.id));
+    }
   }
 
   Future<void> _editFormula(Practice practice) async {
@@ -122,15 +136,19 @@ class _CatalogScreenState extends State<CatalogScreen> {
         .where((practice) => !practice.archived)
         .toList();
     return Scaffold(
-      appBar: AppBar(
-        title: Text(context.textFor('Практики', 'Practices')),
-        actions: [
-          IconButton(
-            tooltip: context.textFor('Добавить практику', 'Add practice'),
+      appBar: AppBar(title: Text(context.textFor('Практики', 'Practices'))),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+        child: SizedBox(
+          width: double.infinity,
+          child: FilledButton.icon(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
             icon: const Icon(Icons.add_rounded),
             onPressed: _editPractice,
+            label: Text(context.textFor('Добавить практику', 'Add practice')),
           ),
-        ],
+        ),
       ),
       body: SafeArea(
         top: false,
@@ -155,6 +173,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
               );
             }
             final practice = visible[index - 1];
+            final pending = _pending.contains(practice.id);
             return Sheet(
               padding: EdgeInsets.zero,
               child: Column(
@@ -166,7 +185,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                     secondary: PracticeMark(practice),
                     title: Text(context.practiceTitle(practice)),
                     value: _selection.contains(practice.id),
-                    onChanged: _pending.contains(practice.id)
+                    onChanged: pending
                         ? null
                         : (active) => _change(practice, active),
                   ),
@@ -185,17 +204,33 @@ class _CatalogScreenState extends State<CatalogScreen> {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    trailing: IconButton(
-                      tooltip: context.textFor(
-                        'Редактировать практику',
-                        'Edit practice',
-                      ),
-                      icon: const Icon(Icons.edit_outlined),
-                      onPressed: _pending.contains(practice.id)
-                          ? null
-                          : () => _editPractice(practice),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: context.textFor(
+                            'Редактировать практику',
+                            'Edit practice',
+                          ),
+                          icon: const Icon(Icons.edit_outlined),
+                          onPressed: pending
+                              ? null
+                              : () => _editPractice(practice),
+                        ),
+                        IconButton(
+                          tooltip: context.textFor(
+                            'Удалить практику',
+                            'Delete practice',
+                          ),
+                          icon: const Icon(Icons.delete_outline_rounded),
+                          color: Theme.of(context).colorScheme.error,
+                          onPressed: pending
+                              ? null
+                              : () => _deletePractice(practice),
+                        ),
+                      ],
                     ),
-                    onTap: () => _editFormula(practice),
+                    onTap: pending ? null : () => _editFormula(practice),
                   ),
                 ],
               ),
@@ -210,6 +245,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
 class TodayScreen extends StatelessWidget {
   const TodayScreen({
     required this.day,
+    required this.isYesterday,
+    required this.onSwitchDay,
     required this.entries,
     required this.regularity,
     required this.active,
@@ -223,6 +260,8 @@ class TodayScreen extends StatelessWidget {
   });
 
   final DateTime day;
+  final bool isYesterday;
+  final VoidCallback onSwitchDay;
   final List<DiaryEntry> entries;
   final Map<String, int> regularity;
   final Set<String> active;
@@ -239,15 +278,8 @@ class TodayScreen extends StatelessWidget {
       (practice) => !practice.archived && active.contains(practice.id),
     );
     final counts = <String, int>{};
-    final today = dayKey(day);
     for (final entry in entries) {
-      if (entry.day == today) {
-        counts.update(
-          entry.practiceId,
-          (count) => count + 1,
-          ifAbsent: () => 1,
-        );
-      }
+      counts.update(entry.practiceId, (count) => count + 1, ifAbsent: () => 1);
     }
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
@@ -263,21 +295,55 @@ class TodayScreen extends StatelessWidget {
           ),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: Row(
               children: [
-                Text(
-                  context.textFor('Сегодня', 'Today'),
-                  style: theme.textTheme.headlineMedium?.copyWith(
+                if (!isYesterday)
+                  IconButton(
+                    tooltip: context.textFor(
+                      'Показать вчерашний день',
+                      'Go to yesterday',
+                    ),
+                    onPressed: onSwitchDay,
                     color: colors.onPrimaryContainer,
-                    fontWeight: FontWeight.w700,
+                    iconSize: 32,
+                    icon: const Icon(Icons.chevron_left_rounded),
+                  )
+                else
+                  const SizedBox(width: 48),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        isYesterday
+                            ? context.textFor('Вчера', 'Yesterday')
+                            : context.textFor('Сегодня', 'Today'),
+                        style: theme.textTheme.headlineMedium?.copyWith(
+                          color: colors.onPrimaryContainer,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        context.fullDate(day),
+                        style: TextStyle(color: colors.onPrimaryContainer),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  context.fullDate(day),
-                  style: TextStyle(color: colors.onPrimaryContainer),
-                ),
+                if (isYesterday)
+                  IconButton(
+                    tooltip: context.textFor(
+                      'Показать сегодняшний день',
+                      'Return to today',
+                    ),
+                    onPressed: onSwitchDay,
+                    color: colors.onPrimaryContainer,
+                    iconSize: 32,
+                    icon: const Icon(Icons.chevron_right_rounded),
+                  )
+                else
+                  const SizedBox(width: 48),
               ],
             ),
           ),
@@ -319,7 +385,7 @@ class TodayScreen extends StatelessWidget {
                         style: theme.textTheme.titleSmall,
                       ),
                     ),
-                    if (practice.timed)
+                    if (!isYesterday && practice.timed)
                       IconButton(
                         tooltip: context.textFor(
                           'Открыть таймер',
@@ -341,6 +407,7 @@ class TodayScreen extends StatelessWidget {
                     ),
                     _PracticeCount(
                       count: counts[practice.id] ?? 0,
+                      isYesterday: isYesterday,
                       regularity: regularity[practice.id],
                       onPressed: () => onPracticeEntries(practice),
                     ),
@@ -351,16 +418,23 @@ class TodayScreen extends StatelessWidget {
         ],
         const SizedBox(height: 16),
         Text(
-          context.textFor('Записи за сегодня', 'Today’s entries'),
+          isYesterday
+              ? context.textFor('Записи за вчера', 'Yesterday’s entries')
+              : context.textFor('Записи за сегодня', 'Today’s entries'),
           style: theme.textTheme.titleMedium,
         ),
         const SizedBox(height: 8),
         if (entries.isEmpty)
           Text(
-            context.textFor(
-              'За сегодня записей пока нет.',
-              'No entries today.',
-            ),
+            isYesterday
+                ? context.textFor(
+                    'За вчера записей нет.',
+                    'No entries yesterday.',
+                  )
+                : context.textFor(
+                    'За сегодня записей пока нет.',
+                    'No entries today.',
+                  ),
           ),
         ...entryCards(context, entries, catalog, onEntry),
       ],
@@ -371,11 +445,13 @@ class TodayScreen extends StatelessWidget {
 class _PracticeCount extends StatelessWidget {
   const _PracticeCount({
     required this.count,
+    required this.isYesterday,
     required this.regularity,
     required this.onPressed,
   });
 
   final int count;
+  final bool isYesterday;
   final int? regularity;
   final VoidCallback onPressed;
 
@@ -392,8 +468,8 @@ class _PracticeCount extends StatelessWidget {
             decimalDigits: 1,
           ).format(coefficient / 10);
     final badge = Container(
-      width: 32,
-      height: 32,
+      width: 31,
+      height: 31,
       alignment: Alignment.center,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
@@ -405,10 +481,15 @@ class _PracticeCount extends StatelessWidget {
       ),
       child: Text(
         '$count',
-        semanticsLabel: context.textFor(
-          'Выполнений сегодня — $count',
-          'Completions today — $count',
-        ),
+        semanticsLabel: isYesterday
+            ? context.textFor(
+                'Выполнений вчера — $count',
+                'Completions yesterday — $count',
+              )
+            : context.textFor(
+                'Выполнений сегодня — $count',
+                'Completions today — $count',
+              ),
         style: Theme.of(context).textTheme.labelLarge?.copyWith(
           color: count == 1 ? Colors.black : Colors.white,
           fontWeight: FontWeight.w700,
@@ -431,7 +512,7 @@ class _PracticeCount extends StatelessWidget {
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             border: Border.all(
-              width: 3,
+              width: 4,
               color: coefficient == null
                   ? Colors.transparent
                   : _ringColor(coefficient),
@@ -510,7 +591,7 @@ class _PracticeEntriesScreenState extends State<PracticeEntriesScreen> {
   late Future<List<DiaryEntry>> _entries = widget.store.practiceEntries(
     widget.practice,
   );
-  String _today = dayKey(calendarDay(DateTime.now()));
+  DateTime _today = calendarDay(DateTime.now());
   late final Timer _dateCheck;
   bool _deleting = false;
 
@@ -518,7 +599,7 @@ class _PracticeEntriesScreenState extends State<PracticeEntriesScreen> {
   void initState() {
     super.initState();
     _dateCheck = Timer.periodic(const Duration(seconds: 3), (_) {
-      final today = dayKey(calendarDay(DateTime.now()));
+      final today = calendarDay(DateTime.now());
       if (today != _today) setState(() => _today = today);
     });
   }
@@ -598,7 +679,7 @@ class _PracticeEntriesScreenState extends State<PracticeEntriesScreen> {
                   );
                 }
                 final entry = entries[index - 1];
-                final editable = entry.day == _today;
+                final editable = canEditEntryOn(entry.day, _today);
                 final startsDay =
                     index == 1 || entry.day != entries[index - 2].day;
                 final details = _entryDetails(context, entry);
@@ -608,14 +689,15 @@ class _PracticeEntriesScreenState extends State<PracticeEntriesScreen> {
                     if (startsDay)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8, top: 4),
-                        child: Text(
-                          editable
-                              ? context.textFor('Сегодня', 'Today')
-                              : context.fullDate(
-                                  DateTime.parse('${entry.day}T00:00:00Z'),
-                                ),
-                          style: theme.textTheme.titleSmall,
-                        ),
+                        child: Text(switch (entry.day) {
+                          final day when day == dayKey(_today) =>
+                            context.textFor('Сегодня', 'Today'),
+                          final day when day == dayKey(previousDay(_today)) =>
+                            context.textFor('Вчера', 'Yesterday'),
+                          _ => context.fullDate(
+                            DateTime.parse('${entry.day}T00:00:00Z'),
+                          ),
+                        }, style: theme.textTheme.titleSmall),
                       ),
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),

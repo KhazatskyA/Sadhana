@@ -12,6 +12,7 @@ Future<bool> editEntry(
   DiaryStore store,
   Practice practice, {
   DiaryEntry? existing,
+  DateTime? newEntryDay,
   int? measuredMinutes,
 }) async =>
     await Navigator.of(context).push<bool>(
@@ -20,6 +21,7 @@ Future<bool> editEntry(
           store: store,
           practice: practice,
           existing: existing,
+          newEntryDay: newEntryDay,
           measuredMinutes: measuredMinutes,
         ),
       ),
@@ -51,6 +53,7 @@ class EntryEditor extends StatefulWidget {
     required this.store,
     required this.practice,
     this.existing,
+    this.newEntryDay,
     this.measuredMinutes,
     super.key,
   });
@@ -58,6 +61,7 @@ class EntryEditor extends StatefulWidget {
   final DiaryStore store;
   final Practice practice;
   final DiaryEntry? existing;
+  final DateTime? newEntryDay;
   final int? measuredMinutes;
 
   @override
@@ -74,6 +78,10 @@ class _EntryEditorState extends State<EntryEditor> {
   late int? _distance = widget.existing?.distance;
   late int? _quantity = widget.existing?.quantity;
   late final _comment = TextEditingController(text: widget.existing?.comment);
+  late final _entryDay = switch (widget.existing) {
+    final entry? => DateTime.parse('${entry.day}T00:00:00Z'),
+    null => widget.newEntryDay,
+  };
   bool _busy = false;
   Timer? _dateCheck;
 
@@ -81,14 +89,15 @@ class _EntryEditorState extends State<EntryEditor> {
       widget.existing?.unitLabel ?? widget.practice.unitLabel;
 
   bool get _readOnly {
-    final entry = widget.existing;
-    return entry != null && entry.day != dayKey(calendarDay(DateTime.now()));
+    final day = _entryDay;
+    return day != null &&
+        !canEditEntryOn(dayKey(day), calendarDay(DateTime.now()));
   }
 
   @override
   void initState() {
     super.initState();
-    if (widget.existing != null && !_readOnly) {
+    if (_entryDay != null && !_readOnly) {
       _dateCheck = Timer.periodic(const Duration(seconds: 3), (timer) {
         if (_readOnly) {
           timer.cancel();
@@ -126,6 +135,7 @@ class _EntryEditorState extends State<EntryEditor> {
         practice: widget.practice,
         rating: _rating,
         editing: widget.existing,
+        newEntryDay: widget.newEntryDay,
         measured: _measured,
         durationMinutes: _minutes,
         distance: _distance,
@@ -146,6 +156,7 @@ class _EntryEditorState extends State<EntryEditor> {
   @override
   Widget build(BuildContext context) {
     final practice = widget.practice;
+    final day = _entryDay;
     final readOnly = _readOnly;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
@@ -171,11 +182,7 @@ class _EntryEditorState extends State<EntryEditor> {
               children: [
                 PageHeading(
                   context.practiceTitle(practice),
-                  detail: widget.existing == null
-                      ? null
-                      : context.fullDate(
-                          DateTime.parse('${widget.existing!.day}T00:00:00Z'),
-                        ),
+                  detail: day == null ? null : context.fullDate(day),
                 ),
                 const SizedBox(height: 18),
                 Sheet(
@@ -235,7 +242,7 @@ class _EntryEditorState extends State<EntryEditor> {
                 ),
                 if (_minutes != null || !readOnly && practice.usesMinutes) ...[
                   const SizedBox(height: 12),
-                  if (readOnly || _measured && widget.measuredMinutes == null)
+                  if (readOnly)
                     Sheet(
                       child: ListTile(
                         contentPadding: EdgeInsets.zero,
@@ -249,7 +256,8 @@ class _EntryEditorState extends State<EntryEditor> {
                         }),
                       ),
                     )
-                  else if (widget.measuredMinutes != null)
+                  else if (_measured ||
+                      (widget.existing?.durationMinutes ?? 0) > 99)
                     NumberPickerField(
                       label: context.textFor('Длительность', 'Duration'),
                       suffix: context.textFor('мин', 'min'),

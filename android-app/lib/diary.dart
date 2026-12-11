@@ -60,6 +60,18 @@ class Practice {
   String title(bool russian) => russian ? ru : en;
   PointsSource get metric => defaultFormula.source;
   bool get usesMinutes => timed || metric == PointsSource.minutes;
+
+  Practice asArchived() => Practice(
+    id,
+    ru,
+    en,
+    timed: timed,
+    supportsTicks: supportsTicks,
+    ticksByDefault: ticksByDefault,
+    defaultFormula: defaultFormula,
+    unitLabel: unitLabel,
+    archived: true,
+  );
 }
 
 enum PointsSource { completion, minutes, kilometers, quantity }
@@ -162,6 +174,11 @@ final practicesById = {for (final practice in practices) practice.id: practice};
 DateTime calendarDay(DateTime local) =>
     DateTime.utc(local.year, local.month, local.day);
 String dayKey(DateTime day) => day.toIso8601String().substring(0, 10);
+
+DateTime previousDay(DateTime day) => day.subtract(const Duration(days: 1));
+
+bool canEditEntryOn(String entryDay, DateTime today) =>
+    entryDay == dayKey(today) || entryDay == dayKey(previousDay(today));
 
 int roundedMinutes(int seconds) => seconds ~/ 60 + (seconds % 60 >= 30 ? 1 : 0);
 
@@ -400,6 +417,7 @@ class DiaryStore {
     required Practice practice,
     required int rating,
     DiaryEntry? editing,
+    DateTime? newEntryDay,
     int? durationMinutes,
     bool measured = false,
     int? distance,
@@ -408,6 +426,7 @@ class DiaryStore {
     String? comment,
   }) => _database.invokeMethod('save', {
     'id': editing?.id,
+    if (newEntryDay != null) 'day': dayKey(newEntryDay),
     'practice_id': practice.id,
     'rating': rating,
     'duration_seconds': durationMinutes == null ? null : durationMinutes * 60,

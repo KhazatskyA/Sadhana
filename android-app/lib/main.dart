@@ -97,6 +97,7 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
   late final _formulas = {...widget.preferences.formulas};
   late final _catalog = {...widget.preferences.catalog};
   DateTime _day = calendarDay(DateTime.now());
+  bool _showYesterday = false;
   late Future<List<DiaryDay>> _days = widget.store.days();
   late Future<DiaryProgress> _progress = widget.store.progress(_day);
   late final Timer _dateCheck;
@@ -129,7 +130,10 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
     _alarmOpens++;
     _timerMayBeDetached = true;
     Navigator.of(context).popUntil((route) => route.isFirst);
-    setState(() => _tab = DiaryTab.today);
+    setState(() {
+      _tab = DiaryTab.today;
+      _showYesterday = false;
+    });
     _updateDay();
     return true;
   }
@@ -177,7 +181,9 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
   }
 
   void _refresh() => setState(() {
-    _day = calendarDay(DateTime.now());
+    final today = calendarDay(DateTime.now());
+    if (today != _day) _showYesterday = false;
+    _day = today;
     _days = widget.store.days();
     _progress = widget.store.progress(_day);
   });
@@ -282,8 +288,11 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
     MaterialPageRoute(builder: (_) => const SoundSettingsScreen()),
   );
 
-  Future<void> _newEntry(Practice practice) async {
-    if (await editEntry(context, widget.store, practice) && mounted) _refresh();
+  Future<void> _newEntry(Practice practice, {DateTime? day}) async {
+    if (await editEntry(context, widget.store, practice, newEntryDay: day) &&
+        mounted) {
+      _refresh();
+    }
   }
 
   Future<void> _startTimer(
@@ -353,6 +362,7 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
     final colors = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
+        backgroundColor: colors.surfaceContainer,
         titleSpacing: 0,
         excludeHeaderSemantics: true,
         title: Row(
@@ -407,20 +417,31 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
             AsyncContent(
               future: _progress,
               onRetry: _refresh,
-              builder: (progress) => TodayScreen(
-                day: progress.day,
-                entries: progress.entries
-                    .where((entry) => entry.day == dayKey(progress.day))
-                    .toList(),
-                regularity: progress.regularity.current,
-                active: _active,
-                catalog: _catalog,
-                onCatalog: _showCatalog,
-                onNew: _newEntry,
-                onTimer: _openTimer,
-                onPracticeEntries: _showPracticeEntries,
-                onEntry: _showEntry,
-              ),
+              builder: (progress) {
+                final isYesterday = _showYesterday;
+                final day = isYesterday ? previousDay(_day) : _day;
+                final selected = dayKey(day);
+                return TodayScreen(
+                  day: day,
+                  isYesterday: isYesterday,
+                  onSwitchDay: () =>
+                      setState(() => _showYesterday = !_showYesterday),
+                  entries: progress.entries
+                      .where((entry) => entry.day == selected)
+                      .toList(),
+                  regularity: isYesterday
+                      ? const {}
+                      : progress.regularity.current,
+                  active: _active,
+                  catalog: _catalog,
+                  onCatalog: _showCatalog,
+                  onNew: (practice) =>
+                      _newEntry(practice, day: isYesterday ? day : null),
+                  onTimer: _openTimer,
+                  onPracticeEntries: _showPracticeEntries,
+                  onEntry: _showEntry,
+                );
+              },
             ),
             AsyncContent(
               future: _days,
@@ -448,7 +469,7 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab.index,
-        backgroundColor: colors.surfaceContainerLow,
+        backgroundColor: colors.surfaceContainer,
         onDestinationSelected: (index) =>
             setState(() => _tab = DiaryTab.values[index]),
         destinations: [

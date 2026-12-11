@@ -62,8 +62,8 @@ ThemeData diaryTheme(Brightness brightness) {
 void showStorageError(BuildContext context, [Object? error]) {
   final message = error is PlatformException && error.code == 'past_day'
       ? context.textFor(
-          'Прошедший день доступен только для просмотра.',
-          'Past days are read-only.',
+          'Записи можно добавлять и редактировать за сегодня и вчера.',
+          'Entries can be added and edited for today and yesterday.',
         )
       : context.textFor(
           'Не удалось сохранить изменения.',

@@ -5,6 +5,36 @@ import 'number_picker.dart';
 import 'points_settings.dart';
 import 'ui.dart';
 
+Future<bool> confirmPracticeDeletion(
+  BuildContext context,
+  Practice practice,
+) async {
+  final title = context.practiceTitle(practice);
+  return await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(context.textFor('Удалить практику?', 'Delete practice?')),
+          content: Text(
+            context.textFor(
+              '«$title» исчезнет из каталога. Записи и очки сохранятся.',
+              '“$title” will disappear from the catalog. Its entries and points will be kept.',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: Text(context.textFor('Отмена', 'Cancel')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: Text(context.textFor('Удалить', 'Delete')),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+}
+
 class PracticeEditor extends StatefulWidget {
   const PracticeEditor({
     required this.onSave,
@@ -23,9 +53,8 @@ class PracticeEditor extends StatefulWidget {
 
 class _PracticeEditorState extends State<PracticeEditor> {
   final _form = GlobalKey<FormState>();
-  late final _title = TextEditingController(
-    text: widget.practice?.title(context.russian),
-  );
+  late final _titleRu = TextEditingController(text: widget.practice?.ru);
+  late final _titleEn = TextEditingController(text: widget.practice?.en);
   late final _unit = TextEditingController(text: widget.practice?.unitLabel);
   late bool _timed = widget.practice?.timed ?? false;
   late bool _supportsTicks = widget.practice?.supportsTicks ?? false;
@@ -37,19 +66,20 @@ class _PracticeEditorState extends State<PracticeEditor> {
 
   @override
   void dispose() {
-    _title.dispose();
+    _titleRu.dispose();
+    _titleEn.dispose();
     _unit.dispose();
     super.dispose();
   }
 
   Practice _changes() {
     final original = widget.practice;
-    final title = _title.text.trim();
-    final renamed = title != original?.title(context.russian);
+    final ru = _titleRu.text.trim();
+    final en = _titleEn.text.trim();
     return Practice(
       original?.id ?? '',
-      renamed ? title : original!.ru,
-      renamed ? title : original!.en,
+      ru.isEmpty ? en : ru,
+      en.isEmpty ? ru : en,
       timed: _timed,
       supportsTicks: _timed && _supportsTicks,
       ticksByDefault: _timed && _supportsTicks && _ticksByDefault,
@@ -74,42 +104,9 @@ class _PracticeEditorState extends State<PracticeEditor> {
 
   Future<void> _delete() async {
     final practice = widget.practice!;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(context.textFor('Удалить практику?', 'Delete practice?')),
-        content: Text(
-          context.textFor(
-            '«${context.practiceTitle(practice)}» исчезнет из каталога. Записи и очки сохранятся.',
-            '“${context.practiceTitle(practice)}” will disappear from the catalog. Its entries and points will be kept.',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(context.textFor('Отмена', 'Cancel')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(context.textFor('Удалить', 'Delete')),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    await _persist(
-      Practice(
-        practice.id,
-        practice.ru,
-        practice.en,
-        timed: practice.timed,
-        supportsTicks: practice.supportsTicks,
-        ticksByDefault: practice.ticksByDefault,
-        defaultFormula: practice.defaultFormula,
-        unitLabel: practice.unitLabel,
-        archived: true,
-      ),
-    );
+    if (await confirmPracticeDeletion(context, practice) && mounted) {
+      await _persist(practice.asArchived());
+    }
   }
 
   @override
@@ -132,15 +129,35 @@ class _PracticeEditorState extends State<PracticeEditor> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 TextFormField(
-                  controller: _title,
+                  controller: _titleRu,
                   enabled: !_saving,
                   textCapitalization: TextCapitalization.sentences,
                   decoration: InputDecoration(
-                    labelText: context.textFor('Название', 'Name'),
+                    labelText: context.textFor(
+                      'Название на русском',
+                      'Russian name',
+                    ),
                   ),
-                  validator: (value) => value!.trim().isEmpty
+                  validator: (value) =>
+                      value!.trim().isEmpty && _titleEn.text.trim().isEmpty
                       ? context.textFor('Введите название', 'Enter a name')
                       : null,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _titleEn,
+                  enabled: !_saving,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: InputDecoration(
+                    labelText: context.textFor(
+                      'Название на английском',
+                      'English name',
+                    ),
+                    helperText: context.textFor(
+                      'Можно указать название на одном языке',
+                      'One name is enough',
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 12),
                 SwitchListTile(
