@@ -112,13 +112,23 @@ class _SoundSettingsScreenState extends State<SoundSettingsScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          padding: const EdgeInsets.fromLTRB(
+            Space.l,
+            Space.s,
+            Space.l,
+            Space.xs,
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(title, style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 4),
-              Text(detail, style: Theme.of(context).textTheme.bodySmall),
+              const SizedBox(height: Space.xs),
+              Text(
+                detail,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
             ],
           ),
         ),
@@ -150,7 +160,8 @@ class _SoundSettingsScreenState extends State<SoundSettingsScreen> {
                           'Preview ${sound.en}',
                         ),
                         onPressed: () => _preview(sound.id),
-                        icon: const Icon(Icons.play_arrow_rounded),
+                        color: Theme.of(context).colorScheme.primary,
+                        icon: const Icon(Icons.play_circle_outline_rounded),
                       ),
                     ],
                   ),
@@ -164,7 +175,7 @@ class _SoundSettingsScreenState extends State<SoundSettingsScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(context.textFor('Настройки', 'Settings'))),
+    appBar: AppBar(title: Text(context.textFor('Звуки', 'Sounds'))),
     body: SafeArea(
       top: false,
       child: FutureBuilder(
@@ -184,7 +195,7 @@ class _SoundSettingsScreenState extends State<SoundSettingsScreen> {
             );
           }
           return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            padding: Space.page,
             children: [
               _section(
                 title: context.textFor(
@@ -199,7 +210,7 @@ class _SoundSettingsScreenState extends State<SoundSettingsScreen> {
                 sounds: practiceFinishSounds,
                 selections: selections,
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: Space.m),
               _section(
                 title: context.textFor('Звук тика', 'Tick sound'),
                 detail: context.textFor(

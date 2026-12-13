@@ -16,9 +16,21 @@ class ProgressViewport {
   late double start;
   late double span;
 
-  void reset() {
-    span = math.min(7, totalDays).toDouble();
+  void reset() => show(7);
+
+  /// Shows the latest [days] days, or the whole history when it is shorter.
+  void show(int days) {
+    span = math.min(days, totalDays).toDouble();
     start = totalDays - span;
+  }
+
+  /// The preset (7, 30 or every day) the viewport matches, if any.
+  int? get preset {
+    if (start != totalDays - span) return null;
+    if (span == totalDays && totalDays > 30) return 0;
+    if (span == math.min(7, totalDays)) return 7;
+    if (span == math.min(30, totalDays)) return 30;
+    return null;
   }
 
   void transform({
@@ -134,16 +146,23 @@ class _ProgressScreenState extends State<ProgressScreen> {
     final ceiling = step * 4;
     final theme = Theme.of(context);
 
+    final colors = theme.colorScheme;
+    final preset = _viewport.preset;
+
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      padding: const EdgeInsets.fromLTRB(Space.l, Space.s, Space.l, Space.s),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          PageHeading(context.textFor('Прогресс', 'Progress')),
-          const SizedBox(height: 12),
           InputDecorator(
             decoration: InputDecoration(
               labelText: context.textFor('Практика', 'Practice'),
+              contentPadding: const EdgeInsets.fromLTRB(
+                Space.l,
+                Space.s,
+                Space.m,
+                Space.s,
+              ),
             ),
             child: DropdownButtonHideUnderline(
               child: DropdownButton<String>(
@@ -161,7 +180,12 @@ class _ProgressScreenState extends State<ProgressScreen> {
                     DropdownMenuItem(
                       value: practice.id,
                       child: Text(
-                        context.practiceTitle(practice),
+                        practice.archived
+                            ? context.textFor(
+                                '${context.practiceTitle(practice)} (удалена)',
+                                '${context.practiceTitle(practice)} (deleted)',
+                              )
+                            : context.practiceTitle(practice),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
@@ -170,35 +194,57 @@ class _ProgressScreenState extends State<ProgressScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  context.textFor(
-                    '$visiblePoints очков',
-                    '$visiblePoints points',
-                  ),
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
+          const SizedBox(height: Space.m),
+          SegmentedButton<int>(
+            showSelectedIcon: false,
+            emptySelectionAllowed: true,
+            segments: [
+              ButtonSegment(
+                value: 7,
+                label: Text(context.textFor('7 дней', '7 days')),
               ),
-              TextButton(
-                onPressed: () => setState(_viewport.reset),
-                child: Text(context.textFor('7 дней', '7 days')),
+              ButtonSegment(
+                value: 30,
+                label: Text(context.textFor('30 дней', '30 days')),
+              ),
+              ButtonSegment(
+                value: 0,
+                label: Text(context.textFor('Всё время', 'All time')),
               ),
             ],
+            selected: {?preset},
+            onSelectionChanged: (selection) {
+              if (selection.isEmpty) return;
+              final days = selection.single;
+              setState(
+                () => _viewport.show(days == 0 ? _viewport.totalDays : days),
+              );
+            },
           ),
+          const SizedBox(height: Space.l),
+          Text(
+            context.textFor('$visiblePoints очков', '$visiblePoints points'),
+            style: theme.textTheme.headlineSmall?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 2),
           Text(
             '${context.shortDate(_first.add(Duration(days: from)))} – '
             '${context.shortDate(_first.add(Duration(days: through)))}',
-            style: theme.textTheme.bodySmall,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: Space.m),
           Expanded(
             child: Sheet(
-              padding: const EdgeInsets.fromLTRB(4, 12, 4, 0),
+              padding: const EdgeInsets.fromLTRB(
+                Space.xs,
+                Space.m,
+                Space.s,
+                Space.xs,
+              ),
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final plotWidth = math.max(1.0, constraints.maxWidth - 64);
@@ -263,13 +309,28 @@ class _ProgressScreenState extends State<ProgressScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 8),
-          Text(
-            context.textFor(
-              'Сдвигайте график · Масштабируйте двумя пальцами',
-              'Drag to browse · Pinch to zoom',
-            ),
-            style: theme.textTheme.bodySmall,
+          const SizedBox(height: Space.s),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                Icons.pinch_outlined,
+                size: 16,
+                color: colors.onSurfaceVariant,
+              ),
+              const SizedBox(width: Space.xs),
+              Flexible(
+                child: Text(
+                  context.textFor(
+                    'Сдвигайте график · Масштабируйте двумя пальцами',
+                    'Drag to browse · Pinch to zoom',
+                  ),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),

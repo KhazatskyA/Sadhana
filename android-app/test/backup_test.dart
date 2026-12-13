@@ -46,6 +46,8 @@ void main() {
       });
 
       Future<void> tap(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.pumpAndSettle();
         await tester.tap(finder);
         await tester.pumpAndSettle();
       }
@@ -53,15 +55,16 @@ void main() {
       await tester.pumpWidget(const SadhanaApp());
       await tester.pumpAndSettle();
       expect(find.text('Guru Sakash'), findsOneWidget);
-      await tap(find.byTooltip('Backup'));
-      await tap(find.text('Export database'));
+      await tap(find.text('More'));
+      await tap(find.text('Backup'));
+      await tap(find.text('Save a backup'));
       expect(exported, isTrue);
-      await tap(find.text('Import database'));
+      await tap(find.text('Restore from backup'));
       expect(find.text('Replace diary history?'), findsOneWidget);
       expect(imported, isFalse);
       await tap(find.text('Cancel'));
       expect(imported, isFalse);
-      await tap(find.text('Import database'));
+      await tap(find.text('Restore from backup'));
       await tap(find.widgetWithText(FilledButton, 'Replace history'));
       expect(imported, isTrue);
       expect(find.text('Киртан'), findsOneWidget);

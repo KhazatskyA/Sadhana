@@ -28,25 +28,15 @@ Future<bool> editEntry(
     ) ??
     false;
 
-Future<bool> confirmEntryDeletion(BuildContext context) async {
-  return await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(context.textFor('Удалить запись?', 'Delete this entry?')),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: Text(context.textFor('Отмена', 'Cancel')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: Text(context.textFor('Удалить', 'Delete')),
-            ),
-          ],
-        ),
-      ) ??
-      false;
-}
+Future<bool> confirmEntryDeletion(BuildContext context) => confirmDestructive(
+  context,
+  title: context.textFor('Удалить запись?', 'Delete this entry?'),
+  message: context.textFor(
+    'Запись и её очки исчезнут из дневника.',
+    'The entry and its points will be removed from the diary.',
+  ),
+  confirm: context.textFor('Удалить', 'Delete'),
+);
 
 class EntryEditor extends StatefulWidget {
   const EntryEditor({
@@ -172,80 +162,148 @@ class _EntryEditorState extends State<EntryEditor> {
                 ? context.textFor('Выполнение', 'Practice entry')
                 : context.textFor('Редактирование', 'Edit entry'),
           ),
+          actions: [
+            if (widget.existing != null && !readOnly)
+              IconButton(
+                tooltip: context.textFor('Удалить запись', 'Delete entry'),
+                onPressed: _busy ? null : _confirmDelete,
+                icon: Icon(Icons.delete_outline_rounded, color: colors.error),
+              ),
+            const SizedBox(width: Space.xs),
+          ],
         ),
+        bottomNavigationBar: readOnly
+            ? null
+            : BottomActionBar(
+                children: [
+                  FilledButton(
+                    onPressed: _busy ? null : _save,
+                    child: Text(context.textFor('Сохранить', 'Save')),
+                  ),
+                ],
+              ),
         body: SafeArea(
           top: false,
+          bottom: false,
           child: Form(
             key: _form,
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+              padding: Space.page,
               children: [
-                PageHeading(
-                  context.practiceTitle(practice),
-                  detail: day == null ? null : context.fullDate(day),
-                ),
-                const SizedBox(height: 18),
-                Sheet(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        context.textFor('Рейтинг', 'Rating'),
-                        style: theme.textTheme.titleMedium,
+                Row(
+                  children: [
+                    PracticeMark(practice, size: 48),
+                    const SizedBox(width: Space.m),
+                    Expanded(
+                      child: PageHeading(
+                        context.practiceTitle(practice),
+                        detail: day == null
+                            ? context.textFor('Сегодня', 'Today')
+                            : context.fullDate(day),
                       ),
-                      if (readOnly)
-                        Text(
-                          '$_rating / 9',
-                          style: theme.textTheme.headlineSmall,
-                        )
-                      else ...[
-                        const SizedBox(height: 8),
-                        Row(
-                          spacing: 3,
-                          children: [
-                            for (var rating = 0; rating <= 9; rating++)
-                              Expanded(
-                                child: Semantics(
-                                  selected: rating == _rating,
-                                  child: OutlinedButton(
-                                    onPressed: _busy
-                                        ? null
-                                        : () =>
-                                              setState(() => _rating = rating),
-                                    style: OutlinedButton.styleFrom(
-                                      padding: EdgeInsets.zero,
-                                      minimumSize: const Size(0, 48),
-                                      backgroundColor: rating == _rating
-                                          ? colors.primary
-                                          : null,
-                                      foregroundColor: rating == _rating
-                                          ? colors.onPrimary
-                                          : colors.onSurface,
-                                      side: BorderSide(
-                                        color: rating == _rating
-                                            ? colors.primary
-                                            : colors.outlineVariant,
-                                      ),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                    ),
-                                    child: Text('$rating'),
-                                  ),
-                                ),
-                              ),
-                          ],
+                    ),
+                  ],
+                ),
+                if (readOnly) ...[
+                  const SizedBox(height: Space.l),
+                  Sheet(
+                    padding: const EdgeInsets.all(Space.m),
+                    child: Row(
+                      children: [
+                        Icon(Icons.lock_outline_rounded, color: colors.outline),
+                        const SizedBox(width: Space.m),
+                        Expanded(
+                          child: Text(
+                            context.textFor(
+                              'Изменять можно только записи за сегодня и вчера.',
+                              'Only today’s and yesterday’s entries can be changed.',
+                            ),
+                            style: theme.textTheme.bodyMedium,
+                          ),
                         ),
                       ],
+                    ),
+                  ),
+                ],
+                SectionLabel(context.textFor('Рейтинг', 'Rating')),
+                if (readOnly)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      '$_rating / 9',
+                      style: theme.textTheme.headlineSmall,
+                    ),
+                  )
+                else ...[
+                  Row(
+                    spacing: Space.xs,
+                    children: [
+                      for (var rating = 0; rating <= 9; rating++)
+                        Expanded(
+                          child: Semantics(
+                            selected: rating == _rating,
+                            child: OutlinedButton(
+                              onPressed: _busy
+                                  ? null
+                                  : () => setState(() => _rating = rating),
+                              style: OutlinedButton.styleFrom(
+                                padding: EdgeInsets.zero,
+                                minimumSize: const Size(0, 52),
+                                textStyle: theme.textTheme.titleMedium,
+                                backgroundColor: rating == _rating
+                                    ? colors.primary
+                                    : colors.surfaceContainerLow,
+                                foregroundColor: rating == _rating
+                                    ? colors.onPrimary
+                                    : colors.onSurface,
+                                side: BorderSide(
+                                  color: rating == _rating
+                                      ? colors.primary
+                                      : colors.outlineVariant,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              child: Text('$rating'),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
-                ),
+                  const SizedBox(height: Space.s),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          context.textFor('0 — не получилось', '0 — didn’t go'),
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        context.textFor('9 — превосходно', '9 — excellent'),
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                if (_minutes != null ||
+                    _distance != null ||
+                    _quantity != null ||
+                    !readOnly &&
+                        (practice.usesMinutes ||
+                            practice.metric == PointsSource.kilometers ||
+                            practice.metric == PointsSource.quantity))
+                  SectionLabel(context.textFor('Детали', 'Details')),
                 if (_minutes != null || !readOnly && practice.usesMinutes) ...[
-                  const SizedBox(height: 12),
                   if (readOnly)
                     Sheet(
+                      padding: EdgeInsets.zero,
                       child: ListTile(
-                        contentPadding: EdgeInsets.zero,
                         leading: const Icon(Icons.timer_outlined),
                         title: Text(
                           context.textFor('Длительность', 'Duration'),
@@ -268,30 +326,21 @@ class _EntryEditorState extends State<EntryEditor> {
                           setState(() => _minutes = value!.toInt()),
                     )
                   else
-                    Sheet(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            context.textFor('Длительность', 'Duration'),
-                            style: theme.textTheme.titleMedium,
-                          ),
-                          const SizedBox(height: 10),
-                          NumberPickerField.twoDigits(
-                            label: context.textFor('Минуты', 'Minutes'),
-                            value: _minutes,
-                            enabled: !_busy,
-                            onChanged: (value) =>
-                                setState(() => _minutes = value?.toInt()),
-                          ),
-                        ],
+                    NumberPickerField.twoDigits(
+                      label: context.textFor(
+                        'Длительность, мин',
+                        'Duration, min',
                       ),
+                      value: _minutes,
+                      enabled: !_busy,
+                      onChanged: (value) =>
+                          setState(() => _minutes = value?.toInt()),
                     ),
+                  const SizedBox(height: Space.m),
                 ],
                 if (_distance != null ||
                     !readOnly &&
                         practice.metric == PointsSource.kilometers) ...[
-                  const SizedBox(height: 12),
                   NumberPickerField(
                     label: context.textFor('Расстояние', 'Distance'),
                     suffix: context.textFor('км', 'km'),
@@ -302,10 +351,10 @@ class _EntryEditorState extends State<EntryEditor> {
                     onChanged: (value) =>
                         setState(() => _distance = value?.toInt()),
                   ),
+                  const SizedBox(height: Space.m),
                 ],
                 if (_quantity != null ||
                     !readOnly && practice.metric == PointsSource.quantity) ...[
-                  const SizedBox(height: 12),
                   NumberPickerField(
                     label:
                         _unitLabel ?? context.textFor('Количество', 'Amount'),
@@ -316,38 +365,27 @@ class _EntryEditorState extends State<EntryEditor> {
                     onChanged: (value) =>
                         setState(() => _quantity = value?.toInt()),
                   ),
+                  const SizedBox(height: Space.m),
                 ],
                 if (!readOnly || _comment.text.isNotEmpty) ...[
-                  const SizedBox(height: 12),
+                  SectionLabel(
+                    context.textFor('Заметка', 'Note'),
+                    padding: const EdgeInsets.fromLTRB(0, Space.m, 0, Space.s),
+                  ),
                   TextFormField(
                     controller: _comment,
                     readOnly: readOnly,
                     enabled: !_busy,
-                    minLines: 2,
-                    maxLines: 5,
+                    minLines: 3,
+                    maxLines: 6,
                     textCapitalization: TextCapitalization.sentences,
                     decoration: InputDecoration(
-                      labelText: context.textFor('Комментарий', 'Comment'),
-                    ),
-                  ),
-                ],
-                if (!readOnly) ...[
-                  const SizedBox(height: 18),
-                  FilledButton(
-                    onPressed: _busy ? null : _save,
-                    child: Text(context.textFor('Сохранить', 'Save')),
-                  ),
-                  if (widget.existing != null)
-                    TextButton.icon(
-                      onPressed: _busy ? null : _confirmDelete,
-                      icon: const Icon(Icons.delete_outline_rounded),
-                      label: Text(
-                        context.textFor('Удалить запись', 'Delete entry'),
-                      ),
-                      style: TextButton.styleFrom(
-                        foregroundColor: theme.colorScheme.error,
+                      hintText: context.textFor(
+                        'Как прошла практика?',
+                        'How did it go?',
                       ),
                     ),
+                  ),
                 ],
               ],
             ),
@@ -587,12 +625,65 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  Future<void> _cancel() async {
+    if (_busy) return;
+    if (_running && _elapsedSeconds >= 60) {
+      final discard = await showDialog<bool>(
+        context: context,
+        builder: (context) {
+          final colors = Theme.of(context).colorScheme;
+          return AlertDialog(
+            title: Text(
+              context.textFor('Сбросить замер?', 'Discard this session?'),
+            ),
+            content: Text(
+              context.textFor(
+                'Прошло $_elapsedText. Это время не сохранится в дневнике.',
+                '$_elapsedText has passed. This time will not be saved.',
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(false),
+                child: Text(context.textFor('Продолжить', 'Keep timing')),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: colors.error,
+                  foregroundColor: colors.onError,
+                  minimumSize: const Size(64, 40),
+                ),
+                onPressed: () => Navigator.of(context).pop(true),
+                child: Text(context.textFor('Сбросить', 'Discard')),
+              ),
+            ],
+          );
+        },
+      );
+      if (discard != true || !mounted) return;
+    }
+    await _finish(save: false);
+  }
+
   @override
   Widget build(BuildContext context) {
     final running = _running;
     final editable = !running && !_busy;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final ticks = widget.practice.supportsTicks;
+    final roomy = MediaQuery.sizeOf(context).height >= 700;
+
+    Widget chip(IconData icon, String text) => Chip(
+      avatar: Icon(icon, size: 18, color: colors.onPrimaryContainer),
+      label: Text(text),
+      labelStyle: theme.textTheme.labelMedium?.copyWith(
+        color: colors.onPrimaryContainer,
+      ),
+      backgroundColor: colors.primaryContainer,
+      side: BorderSide(color: colors.onPrimaryContainer.withValues(alpha: 0.3)),
+      visualDensity: VisualDensity.compact,
+    );
 
     return PopScope(
       canPop: editable,
@@ -609,145 +700,277 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
               IconButton(
                 tooltip: context.textFor('Аудио практики', 'Practice audio'),
                 onPressed: editable ? _showAudio : null,
-                icon: Icon(
-                  _audioNames.isEmpty
-                      ? Icons.audio_file_outlined
-                      : Icons.audio_file,
+                icon: Badge(
+                  isLabelVisible: _audioNames.isNotEmpty,
+                  label: Text('${_audioNames.length}'),
+                  child: const Icon(Icons.library_music_outlined),
                 ),
               ),
+            const SizedBox(width: Space.xs),
+          ],
+        ),
+        bottomNavigationBar: BottomActionBar(
+          children: [
+            OutlinedButton(
+              onPressed: _busy ? null : _cancel,
+              child: Text(context.textFor('Отмена', 'Cancel')),
+            ),
+            FilledButton.icon(
+              onPressed: _busy
+                  ? null
+                  : running
+                  ? () => _finish(save: true)
+                  : _start,
+              icon: Icon(
+                running ? Icons.stop_rounded : Icons.play_arrow_rounded,
+              ),
+              label: Text(
+                running
+                    ? context.textFor('Стоп', 'Stop')
+                    : context.textFor('Старт', 'Start'),
+              ),
+            ),
           ],
         ),
         body: SafeArea(
           top: false,
+          bottom: false,
           child: Form(
             key: _form,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: colors.primaryContainer,
-                      borderRadius: BorderRadius.circular(24),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        vertical: 12,
-                        horizontal: 16,
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            practiceIcon(widget.practice),
-                            semanticLabel: context.textFor('Таймер', 'Timer'),
-                            color: colors.onPrimaryContainer,
-                            size: 24,
-                          ),
-                          const SizedBox(width: 12),
-                          Flexible(
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                _elapsedText,
-                                style: theme.textTheme.displayMedium?.copyWith(
-                                  color: colors.onPrimaryContainer,
-                                  fontWeight: FontWeight.w700,
-                                  fontFeatures: [
-                                    const FontFeature.tabularFigures(),
-                                  ],
-                                ),
+            child: LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(
+                  Space.l,
+                  Space.xs,
+                  Space.l,
+                  Space.s,
+                ),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minHeight: constraints.maxHeight - Space.xs - Space.s,
+                  ),
+                  child: IntrinsicHeight(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 250),
+                            alignment: Alignment.center,
+                            padding: const EdgeInsets.symmetric(
+                              vertical: Space.m,
+                              horizontal: Space.l,
+                            ),
+                            decoration: BoxDecoration(
+                              color: running
+                                  ? colors.primaryContainer
+                                  : colors.surfaceContainerLow,
+                              border: Border.all(
+                                color: running
+                                    ? colors.primaryContainer
+                                    : colors.outlineVariant.withValues(
+                                        alpha: 0.6,
+                                      ),
                               ),
+                              borderRadius: BorderRadius.circular(28),
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (running || roomy) ...[
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(
+                                        practiceIcon(widget.practice),
+                                        semanticLabel: context.textFor(
+                                          'Таймер',
+                                          'Timer',
+                                        ),
+                                        color: colors.onPrimaryContainer,
+                                        size: 18,
+                                      ),
+                                      const SizedBox(width: Space.s),
+                                      Text(
+                                        running
+                                            ? context.textFor(
+                                                'Идёт практика',
+                                                'Practice in progress',
+                                              )
+                                            : context.textFor(
+                                                'Готов к старту',
+                                                'Ready to start',
+                                              ),
+                                        style: theme.textTheme.labelLarge
+                                            ?.copyWith(
+                                              color: colors.onPrimaryContainer,
+                                            ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: Space.xs),
+                                ],
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    _elapsedText,
+                                    style:
+                                        (running || roomy
+                                                ? theme.textTheme.displayLarge
+                                                : theme.textTheme.displaySmall)
+                                            ?.copyWith(
+                                              color: running
+                                                  ? colors.onPrimaryContainer
+                                                  : colors.primary,
+                                              fontWeight: FontWeight.w600,
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
+                                  ),
+                                ),
+                                if (running &&
+                                    (_ticksEnabled || _wakeEnabled)) ...[
+                                  const SizedBox(height: Space.m),
+                                  Wrap(
+                                    alignment: WrapAlignment.center,
+                                    spacing: Space.s,
+                                    runSpacing: Space.s,
+                                    children: [
+                                      if (_ticksEnabled)
+                                        chip(
+                                          Icons.graphic_eq_rounded,
+                                          context.textFor(
+                                            'Тики каждые $_interval с',
+                                            'Ticks every $_interval s',
+                                          ),
+                                        ),
+                                      if (_wakeEnabled)
+                                        chip(
+                                          Icons.notifications_active_outlined,
+                                          context.textFor(
+                                            'Сигнал через $_wakeMinutes мин',
+                                            'Alarm after $_wakeMinutes min',
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (!running) ...[
+                          const SizedBox(height: Space.s),
+                          Sheet(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: Space.xs,
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (ticks)
+                                  SwitchListTile(
+                                    title: Text(
+                                      context.textFor(
+                                        'Интервальные тики',
+                                        'Interval ticks',
+                                      ),
+                                    ),
+                                    value: _ticksEnabled,
+                                    onChanged: editable
+                                        ? (value) => setState(
+                                            () => _ticksEnabled = value,
+                                          )
+                                        : null,
+                                  ),
+                                if (_ticksEnabled)
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      Space.l,
+                                      Space.xs,
+                                      Space.l,
+                                      Space.s,
+                                    ),
+                                    child: NumberPickerField(
+                                      label: context.textFor(
+                                        'Интервал сигнала',
+                                        'Sound interval',
+                                      ),
+                                      suffix: context.textFor('сек', 'sec'),
+                                      value: _interval,
+                                      minimum: 1,
+                                      maximum: 0x7fffffff,
+                                      enabled: editable,
+                                      onChanged: (value) => setState(
+                                        () => _interval = value!.toInt(),
+                                      ),
+                                    ),
+                                  ),
+                                if (_ticksEnabled)
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      Space.l,
+                                      0,
+                                      Space.l,
+                                      Space.s,
+                                    ),
+                                    child: Text(
+                                      context.textFor(
+                                        'Тики слышны при блокировке экрана и расходуют заряд.',
+                                        'Ticks play when the screen is locked and use battery.',
+                                      ),
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: colors.onSurfaceVariant,
+                                          ),
+                                    ),
+                                  ),
+                                if (ticks) const Divider(indent: Space.l),
+                                SwitchListTile(
+                                  title: Text(
+                                    context.textFor(
+                                      'Сигнал пробуждения',
+                                      'Wake-up alarm',
+                                    ),
+                                  ),
+                                  value: _wakeEnabled,
+                                  onChanged: editable
+                                      ? (value) =>
+                                            setState(() => _wakeEnabled = value)
+                                      : null,
+                                ),
+                                if (_wakeEnabled)
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      Space.l,
+                                      Space.xs,
+                                      Space.l,
+                                      Space.s,
+                                    ),
+                                    child: NumberPickerField(
+                                      label: context.textFor(
+                                        'Подать сигнал через',
+                                        'Sound alarm after',
+                                      ),
+                                      suffix: context.textFor('мин', 'min'),
+                                      value: _wakeMinutes,
+                                      minimum: 1,
+                                      maximum: 0x7fffffff,
+                                      enabled: editable,
+                                      onChanged: (value) => setState(
+                                        () => _wakeMinutes = value!.toInt(),
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ),
                           ),
                         ],
-                      ),
+                      ],
                     ),
                   ),
-                  if (!running && widget.practice.supportsTicks)
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(
-                        context.textFor('Интервальные тики', 'Interval ticks'),
-                      ),
-                      subtitle: Text(
-                        context.textFor(
-                          'Слышны при блокировке и расходуют заряд.',
-                          'Play when locked and use battery.',
-                        ),
-                      ),
-                      value: _ticksEnabled,
-                      onChanged: editable
-                          ? (value) => setState(() => _ticksEnabled = value)
-                          : null,
-                    ),
-                  if (!running && _ticksEnabled)
-                    NumberPickerField(
-                      label: context.textFor(
-                        'Интервал сигнала',
-                        'Sound interval',
-                      ),
-                      suffix: context.textFor('сек', 'sec'),
-                      value: _interval,
-                      minimum: 1,
-                      maximum: 0x7fffffff,
-                      enabled: editable,
-                      onChanged: (value) =>
-                          setState(() => _interval = value!.toInt()),
-                    ),
-                  if (!running)
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(
-                        context.textFor('Сигнал пробуждения', 'Wake-up alarm'),
-                      ),
-                      value: _wakeEnabled,
-                      onChanged: editable
-                          ? (value) => setState(() => _wakeEnabled = value)
-                          : null,
-                    ),
-                  if (!running && _wakeEnabled)
-                    NumberPickerField(
-                      label: context.textFor(
-                        'Подать сигнал через',
-                        'Sound alarm after',
-                      ),
-                      suffix: context.textFor('мин', 'min'),
-                      value: _wakeMinutes,
-                      minimum: 1,
-                      maximum: 0x7fffffff,
-                      enabled: editable,
-                      onChanged: (value) =>
-                          setState(() => _wakeMinutes = value!.toInt()),
-                    ),
-                  const SizedBox(height: 12),
-                  Row(
-                    spacing: 8,
-                    children: [
-                      Expanded(
-                        child: FilledButton(
-                          onPressed: _busy
-                              ? null
-                              : running
-                              ? () => _finish(save: true)
-                              : _start,
-                          child: Text(
-                            running
-                                ? context.textFor('Стоп', 'Stop')
-                                : context.textFor('Старт', 'Start'),
-                          ),
-                        ),
-                      ),
-                      Expanded(
-                        child: TextButton(
-                          onPressed: _busy ? null : () => _finish(save: false),
-                          child: Text(context.textFor('Отмена', 'Cancel')),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+                ),
               ),
             ),
           ),

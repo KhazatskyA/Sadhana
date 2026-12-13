@@ -206,7 +206,7 @@ void main() {
         if (distance) {
           await pickNumber(tester, 'Distance', {'whole-1': 3});
         } else {
-          await pickNumber(tester, 'Minutes', {}, commit: false);
+          await pickNumber(tester, 'Duration, min', {}, commit: false);
           expect(find.byType(CupertinoPicker), findsNWidgets(2));
           expect(find.text('Clear'), findsNothing);
           expect(find.text('Whole number'), findsNothing);

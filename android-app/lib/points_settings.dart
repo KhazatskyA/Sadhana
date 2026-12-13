@@ -68,99 +68,189 @@ class _PointsSettingsScreenState extends State<PointsSettingsScreen> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: !_saving,
-    child: Scaffold(
-      appBar: AppBar(
-        title: Text(context.textFor('Расчёт очков', 'Points formula')),
+  String _example(BuildContext context) {
+    final (amount, unit) = switch (_source) {
+      PointsSource.completion => (1, ''),
+      PointsSource.minutes => (15, ' ${context.textFor('мин', 'min')}'),
+      PointsSource.kilometers => (3, ' ${context.textFor('км', 'km')}'),
+      PointsSource.quantity => (
+        10,
+        ' ${widget.practice.unitLabel ?? context.textFor('ед.', 'units')}',
       ),
-      body: SafeArea(
-        child: Form(
-          key: _form,
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              PageHeading(context.practiceTitle(widget.practice)),
-              const SizedBox(height: 16),
-              Text(
-                context.textFor(
-                  'Очки = число × коэффициент × рейтинг',
-                  'Points = number × coefficient × rating',
-                ),
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 16),
-              DropdownButtonFormField<PointsSource>(
-                key: ValueKey(_source),
-                initialValue: _source,
-                decoration: InputDecoration(
-                  labelText: context.textFor('Число', 'Number'),
-                ),
-                items: [
-                  for (final source in {
-                    PointsSource.completion,
-                    if (widget.practice.usesMinutes) PointsSource.minutes,
-                    widget.practice.metric,
-                    widget.initial.source,
-                  })
-                    DropdownMenuItem(
-                      value: source,
-                      child: Text(
-                        formulaSourceText(context, source, widget.practice),
-                        overflow: TextOverflow.ellipsis,
+    };
+    final points = (amount * _coefficient * 8).round();
+    final measure = _source == PointsSource.completion
+        ? context.textFor('выполнение', 'one completion')
+        : '${context.number(amount)}$unit';
+    return context.textFor(
+      'Пример: $measure с рейтингом 8 даст $points ${context.pointsWord(points)}.',
+      'Example: $measure rated 8 gives $points ${context.pointsWord(points)}.',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return PopScope(
+      canPop: !_saving,
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(context.textFor('Расчёт очков', 'Points formula')),
+        ),
+        bottomNavigationBar: BottomActionBar(
+          children: [
+            OutlinedButton(
+              onPressed: _saving
+                  ? null
+                  : () => setState(() {
+                      _source = widget.practice.defaultFormula.source;
+                      _coefficient = widget.practice.defaultFormula.coefficient;
+                    }),
+              child: Text(context.textFor('По умолчанию', 'Restore defaults')),
+            ),
+            FilledButton(
+              onPressed: _saving ? null : _save,
+              child: Text(context.textFor('Сохранить', 'Save')),
+            ),
+          ],
+        ),
+        body: SafeArea(
+          top: false,
+          bottom: false,
+          child: Form(
+            key: _form,
+            child: ListView(
+              padding: Space.page,
+              children: [
+                Row(
+                  children: [
+                    PracticeMark(widget.practice, size: 48),
+                    const SizedBox(width: Space.m),
+                    Expanded(
+                      child: PageHeading(
+                        context.practiceTitle(widget.practice),
                       ),
                     ),
-                ],
-                isExpanded: true,
-                onChanged: _saving
-                    ? null
-                    : (value) => setState(() => _source = value!),
-              ),
-              const SizedBox(height: 16),
-              NumberPickerField(
-                label: context.textFor('Коэффициент', 'Coefficient'),
-                value: _coefficient,
-                maximum: 10.9,
-                decimalPlaces: 1,
-                enabled: !_saving,
-                onChanged: (value) =>
-                    setState(() => _coefficient = value!.toDouble()),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                context.textFor(
-                  'В дни по расписанию очки умножаются на коэффициент регулярности. '
-                      'Затем каждая запись округляется до целого, и очки складываются по дням. '
-                      'Если выбранный показатель не указан в записи, число равно 0. '
-                      'Изменение формулы пересчитывает всю историю этой практики.',
-                  'On scheduled days, points are multiplied by the regularity coefficient. '
-                      'Each entry is then rounded to a whole number, and points are added by day. '
-                      'A missing value for the selected measurement counts as 0. '
-                      'Changing the formula recalculates this practice’s entire history.',
+                  ],
                 ),
-              ),
-              const SizedBox(height: 16),
-              TextButton(
-                onPressed: _saving
-                    ? null
-                    : () => setState(() {
-                        _source = widget.practice.defaultFormula.source;
-                        _coefficient =
-                            widget.practice.defaultFormula.coefficient;
-                      }),
-                child: Text(
-                  context.textFor('По умолчанию', 'Restore defaults'),
+                const SizedBox(height: Space.l),
+                Container(
+                  padding: const EdgeInsets.all(Space.l),
+                  decoration: BoxDecoration(
+                    color: colors.primaryContainer,
+                    borderRadius: BorderRadius.circular(cardRadius),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        context.textFor(
+                          'Очки = число × коэффициент × рейтинг',
+                          'Points = number × coefficient × rating',
+                        ),
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          color: colors.onPrimaryContainer,
+                        ),
+                      ),
+                      const SizedBox(height: Space.xs),
+                      Text(
+                        _example(context),
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: colors.onPrimaryContainer,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              FilledButton(
-                onPressed: _saving ? null : _save,
-                child: Text(context.textFor('Сохранить', 'Save')),
-              ),
-            ],
+                const SizedBox(height: Space.l),
+                DropdownButtonFormField<PointsSource>(
+                  key: ValueKey(_source),
+                  initialValue: _source,
+                  decoration: InputDecoration(
+                    labelText: context.textFor('Число', 'Number'),
+                  ),
+                  items: [
+                    for (final source in {
+                      PointsSource.completion,
+                      if (widget.practice.usesMinutes) PointsSource.minutes,
+                      widget.practice.metric,
+                      widget.initial.source,
+                    })
+                      DropdownMenuItem(
+                        value: source,
+                        child: Text(
+                          formulaSourceText(context, source, widget.practice),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  isExpanded: true,
+                  onChanged: _saving
+                      ? null
+                      : (value) => setState(() => _source = value!),
+                ),
+                const SizedBox(height: Space.m),
+                NumberPickerField(
+                  label: context.textFor('Коэффициент', 'Coefficient'),
+                  value: _coefficient,
+                  maximum: 10.9,
+                  decimalPlaces: 1,
+                  enabled: !_saving,
+                  onChanged: (value) =>
+                      setState(() => _coefficient = value!.toDouble()),
+                ),
+                SectionLabel(context.textFor('Как считается', 'How it works')),
+                for (final line in [
+                  context.textFor(
+                    'В дни по расписанию будильников очки умножаются на коэффициент регулярности.',
+                    'On days scheduled by alarms, points are multiplied by the regularity coefficient.',
+                  ),
+                  context.textFor(
+                    'Каждая запись округляется до целого, затем очки складываются по дням.',
+                    'Each entry is rounded to a whole number, then points are added up by day.',
+                  ),
+                  context.textFor(
+                    'Если в записи нет выбранного числа, оно считается равным 0.',
+                    'A missing value for the selected number counts as 0.',
+                  ),
+                  context.textFor(
+                    'Изменение формулы пересчитывает всю историю этой практики.',
+                    'Changing the formula recalculates this practice’s entire history.',
+                  ),
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: Space.s),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(
+                            top: 7,
+                            right: Space.s,
+                          ),
+                          child: Icon(
+                            Icons.circle,
+                            size: 6,
+                            color: colors.primary,
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            line,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

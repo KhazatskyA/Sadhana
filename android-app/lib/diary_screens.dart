@@ -132,43 +132,52 @@ class _CatalogScreenState extends State<CatalogScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final visible = _catalog.values
         .where((practice) => !practice.archived)
         .toList();
+    final activeCount = visible
+        .where((practice) => _selection.contains(practice.id))
+        .length;
     return Scaffold(
-      appBar: AppBar(title: Text(context.textFor('Практики', 'Practices'))),
-      bottomNavigationBar: SafeArea(
-        top: false,
-        minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-        child: SizedBox(
-          width: double.infinity,
-          child: FilledButton.icon(
+      appBar: AppBar(
+        title: Text(context.textFor('Каталог практик', 'Practice catalog')),
+      ),
+      bottomNavigationBar: BottomActionBar(
+        children: [
+          FilledButton.icon(
             style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
             icon: const Icon(Icons.add_rounded),
             onPressed: _editPractice,
             label: Text(context.textFor('Добавить практику', 'Add practice')),
           ),
-        ),
+        ],
       ),
       body: SafeArea(
         top: false,
+        bottom: false,
         child: ListView.separated(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+          padding: Space.page,
           itemCount: visible.length + 1,
-          separatorBuilder: (_, _) => const SizedBox(height: 8),
+          separatorBuilder: (_, index) =>
+              SizedBox(height: index == 0 ? Space.l : Space.s),
           itemBuilder: (context, index) {
             if (index == 0) {
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: PageHeading(
-                  context.textFor(
-                    visible.isEmpty
-                        ? 'Каталог пуст'
-                        : 'Выберите активные практики',
-                    visible.isEmpty
-                        ? 'The catalog is empty'
-                        : 'Choose active practices',
-                  ),
+              return Text(
+                visible.isEmpty
+                    ? context.textFor(
+                        'Каталог пуст. Добавьте свою практику.',
+                        'The catalog is empty. Add your own practice.',
+                      )
+                    : context.textFor(
+                        'Включённые практики показываются на экране «Сегодня». '
+                            'Активно: $activeCount из ${visible.length}.',
+                        'Enabled practices appear on Today. '
+                            'Active: $activeCount of ${visible.length}.',
+                      ),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
                 ),
               );
             }
@@ -179,22 +188,14 @@ class _CatalogScreenState extends State<CatalogScreen> {
               child: Column(
                 children: [
                   SwitchListTile(
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(20),
+                    contentPadding: const EdgeInsets.fromLTRB(
+                      Space.l,
+                      Space.xs,
+                      Space.m,
+                      0,
                     ),
                     secondary: PracticeMark(practice),
                     title: Text(context.practiceTitle(practice)),
-                    value: _selection.contains(practice.id),
-                    onChanged: pending
-                        ? null
-                        : (active) => _change(practice, active),
-                  ),
-                  ListTile(
-                    dense: true,
-                    leading: const Icon(Icons.calculate_outlined),
-                    title: Text(
-                      context.textFor('Расчёт очков', 'Points formula'),
-                    ),
                     subtitle: Text(
                       formulaText(
                         context,
@@ -204,33 +205,48 @@ class _CatalogScreenState extends State<CatalogScreen> {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
+                    value: _selection.contains(practice.id),
+                    onChanged: pending
+                        ? null
+                        : (active) => _change(practice, active),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      64,
+                      0,
+                      Space.xs,
+                      Space.xs,
+                    ),
+                    child: Row(
                       children: [
-                        IconButton(
-                          tooltip: context.textFor(
-                            'Редактировать практику',
-                            'Edit practice',
-                          ),
-                          icon: const Icon(Icons.edit_outlined),
+                        TextButton.icon(
+                          onPressed: pending
+                              ? null
+                              : () => _editFormula(practice),
+                          icon: const Icon(Icons.calculate_outlined, size: 18),
+                          label: Text(context.textFor('Очки', 'Points')),
+                        ),
+                        TextButton.icon(
                           onPressed: pending
                               ? null
                               : () => _editPractice(practice),
+                          icon: const Icon(Icons.edit_outlined, size: 18),
+                          label: Text(context.textFor('Изменить', 'Edit')),
                         ),
+                        const Spacer(),
                         IconButton(
                           tooltip: context.textFor(
                             'Удалить практику',
                             'Delete practice',
                           ),
                           icon: const Icon(Icons.delete_outline_rounded),
-                          color: Theme.of(context).colorScheme.error,
+                          color: colors.error,
                           onPressed: pending
                               ? null
                               : () => _deletePractice(practice),
                         ),
                       ],
                     ),
-                    onTap: pending ? null : () => _editFormula(practice),
                   ),
                 ],
               ),
@@ -246,7 +262,6 @@ class TodayScreen extends StatelessWidget {
   const TodayScreen({
     required this.day,
     required this.isYesterday,
-    required this.onSwitchDay,
     required this.entries,
     required this.regularity,
     required this.active,
@@ -256,13 +271,14 @@ class TodayScreen extends StatelessWidget {
     required this.onTimer,
     required this.onPracticeEntries,
     required this.onEntry,
+    this.points = 0,
     super.key,
   });
 
   final DateTime day;
   final bool isYesterday;
-  final VoidCallback onSwitchDay;
   final List<DiaryEntry> entries;
+  final int points;
   final Map<String, int> regularity;
   final Set<String> active;
   final Map<String, Practice> catalog;
@@ -274,81 +290,26 @@ class TodayScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final enabled = catalog.values.where(
-      (practice) => !practice.archived && active.contains(practice.id),
-    );
-    final counts = <String, int>{};
+    final enabled = catalog.values
+        .where((practice) => !practice.archived && active.contains(practice.id))
+        .toList();
+    final byPractice = <String, List<DiaryEntry>>{};
     for (final entry in entries) {
-      counts.update(entry.practiceId, (count) => count + 1, ifAbsent: () => 1);
+      (byPractice[entry.practiceId] ??= []).add(entry);
     }
     final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final done = enabled
+        .where((practice) => byPractice.containsKey(practice.id))
+        .length;
+    final minutes = entries.fold(
+      0,
+      (total, entry) => total + (entry.durationMinutes ?? 0),
+    );
 
     return ListView(
       key: const PageStorageKey('today'),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      padding: Space.page,
       children: [
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: colors.primaryContainer,
-            borderRadius: BorderRadius.circular(24),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-            child: Row(
-              children: [
-                if (!isYesterday)
-                  IconButton(
-                    tooltip: context.textFor(
-                      'Показать вчерашний день',
-                      'Go to yesterday',
-                    ),
-                    onPressed: onSwitchDay,
-                    color: colors.onPrimaryContainer,
-                    iconSize: 32,
-                    icon: const Icon(Icons.chevron_left_rounded),
-                  )
-                else
-                  const SizedBox(width: 48),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        isYesterday
-                            ? context.textFor('Вчера', 'Yesterday')
-                            : context.textFor('Сегодня', 'Today'),
-                        style: theme.textTheme.headlineMedium?.copyWith(
-                          color: colors.onPrimaryContainer,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        context.fullDate(day),
-                        style: TextStyle(color: colors.onPrimaryContainer),
-                      ),
-                    ],
-                  ),
-                ),
-                if (isYesterday)
-                  IconButton(
-                    tooltip: context.textFor(
-                      'Показать сегодняшний день',
-                      'Return to today',
-                    ),
-                    onPressed: onSwitchDay,
-                    color: colors.onPrimaryContainer,
-                    iconSize: 32,
-                    icon: const Icon(Icons.chevron_right_rounded),
-                  )
-                else
-                  const SizedBox(width: 48),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 20),
         if (enabled.isEmpty)
           EmptyState(
             icon: Icons.spa_outlined,
@@ -356,74 +317,54 @@ class TodayScreen extends StatelessWidget {
               'Выберите, что практикуете',
               'Choose what you practice',
             ),
+            detail: context.textFor(
+              'Включите практики в каталоге, и они появятся здесь.',
+              'Turn practices on in the catalog and they will appear here.',
+            ),
             action: FilledButton.icon(
               onPressed: onCatalog,
-              icon: const Icon(Icons.add),
+              icon: const Icon(Icons.checklist_rounded),
               label: Text(
                 context.textFor('Выбрать практики', 'Choose practices'),
               ),
             ),
           )
         else ...[
-          Text(
-            context.textFor('Активные практики', 'Active practices'),
-            style: theme.textTheme.titleMedium,
+          _DaySummary(
+            done: done,
+            total: enabled.length,
+            minutes: minutes,
+            points: points,
           ),
-          const SizedBox(height: 8),
+          SectionLabel(
+            context.textFor('Практики', 'Practices'),
+            padding: const EdgeInsets.fromLTRB(0, Space.xl, 0, Space.xs),
+            trailing: TextButton(
+              onPressed: onCatalog,
+              child: Text(context.textFor('Изменить список', 'Edit list')),
+            ),
+          ),
           for (final practice in enabled)
             Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Sheet(
-                padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
-                child: Row(
-                  children: [
-                    Icon(practiceIcon(practice), color: colors.primary),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        context.practiceTitle(practice),
-                        style: theme.textTheme.titleSmall,
-                      ),
-                    ),
-                    if (!isYesterday && practice.timed)
-                      IconButton(
-                        tooltip: context.textFor(
-                          'Открыть таймер',
-                          'Open timer',
-                        ),
-                        onPressed: () => onTimer(practice),
-                        icon: Icon(
-                          Icons.play_circle_outline_rounded,
-                          color: colors.primary,
-                        ),
-                      ),
-                    IconButton(
-                      tooltip: context.textFor(
-                        'Добавить выполнение',
-                        'Log practice',
-                      ),
-                      onPressed: () => onNew(practice),
-                      icon: Icon(Icons.add_rounded, color: colors.primary),
-                    ),
-                    _PracticeCount(
-                      count: counts[practice.id] ?? 0,
-                      isYesterday: isYesterday,
-                      regularity: regularity[practice.id],
-                      onPressed: () => onPracticeEntries(practice),
-                    ),
-                  ],
-                ),
+              padding: const EdgeInsets.only(bottom: Space.s),
+              child: _PracticeRow(
+                practice: practice,
+                entries: byPractice[practice.id] ?? const [],
+                isYesterday: isYesterday,
+                regularity: regularity[practice.id],
+                onEntries: () => onPracticeEntries(practice),
+                onTimer: !isYesterday && practice.timed
+                    ? () => onTimer(practice)
+                    : null,
+                onNew: () => onNew(practice),
               ),
             ),
         ],
-        const SizedBox(height: 16),
-        Text(
+        SectionLabel(
           isYesterday
               ? context.textFor('Записи за вчера', 'Yesterday’s entries')
               : context.textFor('Записи за сегодня', 'Today’s entries'),
-          style: theme.textTheme.titleMedium,
         ),
-        const SizedBox(height: 8),
         if (entries.isEmpty)
           Text(
             isYesterday
@@ -432,9 +373,12 @@ class TodayScreen extends StatelessWidget {
                     'No entries yesterday.',
                   )
                 : context.textFor(
-                    'За сегодня записей пока нет.',
-                    'No entries today.',
+                    'За сегодня записей пока нет. Нажмите «+» у практики, чтобы отметить выполнение.',
+                    'No entries today. Tap “+” next to a practice to log it.',
                   ),
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
         ...entryCards(context, entries, catalog, onEntry),
       ],
@@ -442,24 +386,185 @@ class TodayScreen extends StatelessWidget {
   }
 }
 
-class _PracticeCount extends StatelessWidget {
-  const _PracticeCount({
+class _DaySummary extends StatelessWidget {
+  const _DaySummary({
+    required this.done,
+    required this.total,
+    required this.minutes,
+    required this.points,
+  });
+
+  final int done;
+  final int total;
+  final int minutes;
+  final int points;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    Widget stat(String value, String label) => Expanded(
+      child: Column(
+        children: [
+          Text(
+            value,
+            style: theme.textTheme.titleLarge?.copyWith(
+              color: colors.onPrimaryContainer,
+              fontWeight: FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            label,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: colors.onPrimaryContainer.withValues(alpha: 0.8),
+            ),
+          ),
+        ],
+      ),
+    );
+    Widget divider() => Container(
+      width: 1,
+      height: 32,
+      color: colors.onPrimaryContainer.withValues(alpha: 0.15),
+    );
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: Space.l),
+      decoration: BoxDecoration(
+        color: colors.primaryContainer,
+        borderRadius: BorderRadius.circular(cardRadius),
+      ),
+      child: Row(
+        children: [
+          stat('$done/$total', context.textFor('отмечено', 'logged')),
+          divider(),
+          stat(context.number(minutes), context.textFor('минут', 'minutes')),
+          divider(),
+          stat(context.number(points), context.pointsWord(points)),
+        ],
+      ),
+    );
+  }
+}
+
+class _PracticeRow extends StatelessWidget {
+  const _PracticeRow({
+    required this.practice,
+    required this.entries,
+    required this.isYesterday,
+    required this.regularity,
+    required this.onEntries,
+    required this.onTimer,
+    required this.onNew,
+  });
+
+  final Practice practice;
+  final List<DiaryEntry> entries;
+  final bool isYesterday;
+  final int? regularity;
+  final VoidCallback onEntries;
+  final VoidCallback? onTimer;
+  final VoidCallback onNew;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final count = entries.length;
+    final minutes = entries.fold(0, (sum, e) => sum + (e.durationMinutes ?? 0));
+    final km = entries.fold(0, (sum, e) => sum + (e.distance ?? 0));
+    final quantity = entries.fold(0, (sum, e) => sum + (e.quantity ?? 0));
+    final unit = practice.unitLabel ?? context.textFor('ед.', 'units');
+    final status = count == 0
+        ? context.textFor('Не отмечено', 'Not logged yet')
+        : [
+            context.timesText(count),
+            if (minutes > 0) context.minutesText(minutes),
+            if (km > 0) '${context.number(km)} ${context.textFor('км', 'km')}',
+            if (quantity > 0) '${context.number(quantity)} $unit',
+          ].join(' · ');
+    return Sheet(
+      padding: EdgeInsets.zero,
+      child: InkWell(
+        onTap: onEntries,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            Space.m,
+            Space.m,
+            Space.s,
+            Space.m,
+          ),
+          child: Row(
+            children: [
+              _PracticeStatus(
+                practice: practice,
+                count: count,
+                isYesterday: isYesterday,
+                regularity: regularity,
+              ),
+              const SizedBox(width: Space.m),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      context.practiceTitle(practice),
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      status,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: count == 0
+                            ? colors.onSurfaceVariant
+                            : colors.primary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (onTimer case final onTimer?)
+                IconButton(
+                  tooltip: context.textFor('Открыть таймер', 'Open timer'),
+                  onPressed: onTimer,
+                  icon: const Icon(Icons.play_arrow_rounded),
+                ),
+              IconButton.filledTonal(
+                tooltip: context.textFor('Добавить выполнение', 'Log practice'),
+                onPressed: onNew,
+                icon: const Icon(Icons.add_rounded),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The practice icon in a ring. The fill shows whether the practice is logged
+/// for the day, the ring colour the regularity coefficient (red → green).
+class _PracticeStatus extends StatelessWidget {
+  const _PracticeStatus({
+    required this.practice,
     required this.count,
     required this.isYesterday,
     required this.regularity,
-    required this.onPressed,
   });
 
+  final Practice practice;
   final int count;
   final bool isYesterday;
   final int? regularity;
-  final VoidCallback onPressed;
 
-  Color _ringColor(int coefficient) =>
+  static Color ringColor(int coefficient) =>
       HSLColor.fromAHSL(1, (coefficient - 1) * 120 / 9, 0.82, 0.42).toColor();
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     final coefficient = regularity;
     final value = coefficient == null
         ? null
@@ -467,21 +572,17 @@ class _PracticeCount extends StatelessWidget {
             locale: context.language,
             decimalDigits: 1,
           ).format(coefficient / 10);
-    final badge = Container(
-      width: 31,
-      height: 31,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: switch (count) {
-          0 => Colors.red.shade700,
-          1 => Colors.yellow.shade600,
-          _ => Colors.green.shade700,
-        },
-      ),
-      child: Text(
-        '$count',
-        semanticsLabel: isYesterday
+    final logged = count > 0;
+    return Tooltip(
+      message: value == null
+          ? context.textFor('Записи практики', 'Practice entries')
+          : context.textFor(
+              'Записи практики\nКоэффициент регулярности — $value',
+              'Practice entries\nRegularity coefficient — $value',
+            ),
+      child: Semantics(
+        container: true,
+        label: isYesterday
             ? context.textFor(
                 'Выполнений вчера — $count',
                 'Completions yesterday — $count',
@@ -490,35 +591,44 @@ class _PracticeCount extends StatelessWidget {
                 'Выполнений сегодня — $count',
                 'Completions today — $count',
               ),
-        style: Theme.of(context).textTheme.labelLarge?.copyWith(
-          color: count == 1 ? Colors.black : Colors.white,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    );
-    return IconButton(
-      tooltip: value == null
-          ? context.textFor('Записи практики', 'Practice entries')
-          : context.textFor(
-              'Записи практики\nКоэффициент регулярности — $value',
-              'Practice entries\nRegularity coefficient — $value',
-            ),
-      onPressed: onPressed,
-      icon: SizedBox.square(
-        dimension: 44,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 220),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border: Border.all(
-              width: 4,
-              color: coefficient == null
-                  ? Colors.transparent
-                  : _ringColor(coefficient),
+        child: ExcludeSemantics(
+          child: SizedBox.square(
+            dimension: 48,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 220),
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  width: 3,
+                  color: coefficient == null
+                      ? Colors.transparent
+                      : ringColor(coefficient),
+                ),
+              ),
+              child: Badge(
+                isLabelVisible: count > 1,
+                backgroundColor: colors.primary,
+                textColor: colors.onPrimary,
+                label: Text('$count'),
+                offset: const Offset(2, -4),
+                child: Container(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: logged
+                        ? colors.primary
+                        : colors.surfaceContainerHighest,
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    logged ? Icons.check_rounded : practiceIcon(practice),
+                    size: 20,
+                    color: logged ? colors.onPrimary : colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
             ),
           ),
-          child: badge,
         ),
       ),
     );
@@ -537,6 +647,45 @@ List<String> _entryDetails(BuildContext context, DiaryEntry entry) => [
     '${context.number(quantity)} ${entry.unitLabel ?? context.textFor('ед.', 'units')}',
 ];
 
+/// The rating of an entry as a compact pill: "8 / 9".
+class RatingPill extends StatelessWidget {
+  const RatingPill(this.rating, {super.key});
+  final int rating;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Tooltip(
+      message: context.textFor('Рейтинг', 'Rating'),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: Space.s, vertical: 4),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.secondaryContainer,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 2,
+          children: [
+            Icon(
+              Icons.star_rounded,
+              size: 14,
+              color: theme.colorScheme.onSecondaryContainer,
+            ),
+            Text(
+              '$rating / 9',
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: theme.colorScheme.onSecondaryContainer,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 Iterable<Widget> entryCards(
   BuildContext context,
   List<DiaryEntry> entries,
@@ -547,23 +696,26 @@ Iterable<Widget> entryCards(
     final practice = catalog[entry.practiceId];
     if (practice == null) continue;
     yield Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.only(bottom: Space.s),
       child: Sheet(
         padding: EdgeInsets.zero,
         child: ListTile(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: Space.m,
+            vertical: Space.xs,
           ),
+          horizontalTitleGap: Space.m,
           leading: PracticeMark(practice),
           title: Text(context.practiceTitle(practice)),
-          subtitle: Text(_entryDetails(context, entry).join(' · ')),
-          trailing: Tooltip(
-            message: context.textFor('Рейтинг', 'Rating'),
-            child: Text(
-              '${entry.rating} / 9',
-              style: Theme.of(context).textTheme.labelLarge,
-            ),
+          subtitle: Text(
+            [
+              _entryDetails(context, entry).join(' · '),
+              ?entry.comment,
+            ].join('\n'),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
           ),
+          trailing: RatingPill(entry.rating),
           onTap: () => onTap(entry),
         ),
       ),
@@ -645,6 +797,15 @@ class _PracticeEntriesScreenState extends State<PracticeEntriesScreen> {
     }
   }
 
+  String _dayTitle(String day) => switch (day) {
+    final day when day == dayKey(_today) => context.textFor('Сегодня', 'Today'),
+    final day when day == dayKey(previousDay(_today)) => context.textFor(
+      'Вчера',
+      'Yesterday',
+    ),
+    _ => capitalized(context.fullDate(DateTime.parse('${day}T00:00:00Z'))),
+  };
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -652,7 +813,11 @@ class _PracticeEntriesScreenState extends State<PracticeEntriesScreen> {
       canPop: !_deleting,
       child: Scaffold(
         appBar: AppBar(
-          title: Text(context.textFor('Записи практики', 'Practice entries')),
+          title: Text(
+            context.practiceTitle(widget.practice),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
         ),
         body: SafeArea(
           top: false,
@@ -660,15 +825,9 @@ class _PracticeEntriesScreenState extends State<PracticeEntriesScreen> {
             future: _entries,
             onRetry: _refresh,
             builder: (entries) => ListView.builder(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-              itemCount: 1 + (entries.isEmpty ? 1 : entries.length),
+              padding: Space.page,
+              itemCount: entries.isEmpty ? 1 : entries.length,
               itemBuilder: (context, index) {
-                if (index == 0) {
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
-                    child: PageHeading(context.practiceTitle(widget.practice)),
-                  );
-                }
                 if (entries.isEmpty) {
                   return EmptyState(
                     icon: Icons.history_rounded,
@@ -676,36 +835,42 @@ class _PracticeEntriesScreenState extends State<PracticeEntriesScreen> {
                       'Записей пока нет',
                       'No entries yet',
                     ),
+                    detail: context.textFor(
+                      'Выполнения этой практики появятся здесь.',
+                      'Logged sessions of this practice will appear here.',
+                    ),
                   );
                 }
-                final entry = entries[index - 1];
+                final entry = entries[index];
                 final editable = canEditEntryOn(entry.day, _today);
                 final startsDay =
-                    index == 1 || entry.day != entries[index - 2].day;
-                final details = _entryDetails(context, entry);
+                    index == 0 || entry.day != entries[index - 1].day;
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (startsDay)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8, top: 4),
-                        child: Text(switch (entry.day) {
-                          final day when day == dayKey(_today) =>
-                            context.textFor('Сегодня', 'Today'),
-                          final day when day == dayKey(previousDay(_today)) =>
-                            context.textFor('Вчера', 'Yesterday'),
-                          _ => context.fullDate(
-                            DateTime.parse('${entry.day}T00:00:00Z'),
-                          ),
-                        }, style: theme.textTheme.titleSmall),
+                      SectionLabel(
+                        _dayTitle(entry.day),
+                        padding: EdgeInsets.only(
+                          top: index == 0 ? 0 : Space.l,
+                          bottom: Space.s,
+                        ),
                       ),
                     Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.only(bottom: Space.s),
                       child: Sheet(
                         padding: EdgeInsets.zero,
                         child: ListTile(
                           key: ValueKey(entry.id),
-                          title: Text(details.join(' · ')),
+                          contentPadding: const EdgeInsets.fromLTRB(
+                            Space.l,
+                            Space.xs,
+                            Space.xs,
+                            Space.xs,
+                          ),
+                          title: Text(
+                            _entryDetails(context, entry).join(' · '),
+                          ),
                           subtitle: entry.comment == null
                               ? null
                               : Text(
@@ -717,21 +882,8 @@ class _PracticeEntriesScreenState extends State<PracticeEntriesScreen> {
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
-                                '${entry.rating} / 9',
-                                style: theme.textTheme.labelLarge,
-                              ),
-                              if (editable) ...[
-                                IconButton(
-                                  tooltip: context.textFor(
-                                    'Редактировать запись',
-                                    'Edit entry',
-                                  ),
-                                  onPressed: _deleting
-                                      ? null
-                                      : () => _open(entry),
-                                  icon: const Icon(Icons.edit_outlined),
-                                ),
+                              RatingPill(entry.rating),
+                              if (editable)
                                 IconButton(
                                   tooltip: context.textFor(
                                     'Удалить запись',
@@ -744,8 +896,22 @@ class _PracticeEntriesScreenState extends State<PracticeEntriesScreen> {
                                     Icons.delete_outline_rounded,
                                     color: theme.colorScheme.error,
                                   ),
+                                )
+                              else
+                                Tooltip(
+                                  message: context.textFor(
+                                    'Изменять можно только записи за сегодня и вчера',
+                                    'Only today’s and yesterday’s entries can be changed',
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(Space.m),
+                                    child: Icon(
+                                      Icons.lock_outline_rounded,
+                                      size: 20,
+                                      color: theme.colorScheme.outline,
+                                    ),
+                                  ),
                                 ),
-                              ],
                             ],
                           ),
                         ),
@@ -777,53 +943,109 @@ class HistoryScreen extends StatelessWidget {
   final VoidCallback onChange;
 
   @override
-  Widget build(BuildContext context) => ListView.separated(
-    key: const PageStorageKey('history'),
-    padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-    itemCount: 1 + (days.isEmpty ? 1 : days.length),
-    separatorBuilder: (_, _) => const SizedBox(height: 10),
-    itemBuilder: (context, index) {
-      if (index == 0) return PageHeading(context.textFor('История', 'History'));
-      if (days.isEmpty) {
-        return EmptyState(
-          icon: Icons.history_rounded,
-          title: context.textFor('Записей пока нет', 'No entries yet'),
-          detail: context.textFor(
-            'Сохранённые выполнения появятся здесь.',
-            'Saved practice entries will appear here.',
-          ),
-        );
-      }
-      final item = days[index - 1];
-      return Sheet(
-        padding: EdgeInsets.zero,
-        child: ListTile(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-          ),
-          title: Text(context.fullDate(item.day)),
-          subtitle: Text(
-            context.textFor(
-              'Записей — ${item.count}',
-              'Entries — ${item.count}',
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    if (days.isEmpty) {
+      return ListView(
+        key: const PageStorageKey('history'),
+        padding: Space.page,
+        children: [
+          EmptyState(
+            icon: Icons.calendar_month_outlined,
+            title: context.textFor('Записей пока нет', 'No entries yet'),
+            detail: context.textFor(
+              'Сохранённые выполнения появятся здесь.',
+              'Saved practice entries will appear here.',
             ),
           ),
-          leading: const Icon(Icons.calendar_today_outlined),
-          trailing: const Icon(Icons.chevron_right_rounded),
-          onTap: () => Navigator.of(context).push<void>(
-            MaterialPageRoute(
-              builder: (_) => _HistoryDayScreen(
-                day: item.day,
-                catalog: catalog,
-                store: store,
-                onChange: onChange,
+        ],
+      );
+    }
+    return ListView.builder(
+      key: const PageStorageKey('history'),
+      padding: Space.page,
+      itemCount: days.length,
+      itemBuilder: (context, index) {
+        final item = days[index];
+        final startsMonth =
+            index == 0 ||
+            days[index - 1].day.month != item.day.month ||
+            days[index - 1].day.year != item.day.year;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (startsMonth)
+              SectionLabel(
+                capitalized(
+                  DateFormat.yMMMM(context.language).format(item.day),
+                ),
+                padding: EdgeInsets.only(
+                  top: index == 0 ? 0 : Space.l,
+                  bottom: Space.s,
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: Space.s),
+              child: Sheet(
+                padding: EdgeInsets.zero,
+                child: ListTile(
+                  contentPadding: const EdgeInsets.fromLTRB(
+                    Space.m,
+                    Space.xs,
+                    Space.s,
+                    Space.xs,
+                  ),
+                  horizontalTitleGap: Space.m,
+                  leading: Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: colors.secondaryContainer,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          '${item.day.day}',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            height: 1.1,
+                            fontWeight: FontWeight.w600,
+                            color: colors.onSecondaryContainer,
+                          ),
+                        ),
+                        Text(
+                          DateFormat.E(context.language).format(item.day),
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            height: 1.1,
+                            color: colors.onSecondaryContainer,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  title: Text(capitalized(context.dayDate(item.day))),
+                  subtitle: Text(context.entriesText(item.count)),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) => _HistoryDayScreen(
+                        day: item.day,
+                        catalog: catalog,
+                        store: store,
+                        onChange: onChange,
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
-          ),
-        ),
-      );
-    },
-  );
+          ],
+        );
+      },
+    );
+  }
 }
 
 class _HistoryDayScreen extends StatefulWidget {
@@ -864,22 +1086,21 @@ class _HistoryDayScreenState extends State<_HistoryDayScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(context.textFor('История', 'History'))),
+    appBar: AppBar(title: Text(capitalized(context.dayDate(widget.day)))),
     body: SafeArea(
       top: false,
       child: AsyncContent(
         future: _entries,
         onRetry: _refresh,
         builder: (entries) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+          padding: Space.page,
           children: [
-            PageHeading(context.fullDate(widget.day)),
-            const SizedBox(height: 16),
             if (entries.isEmpty)
-              Text(
-                context.textFor(
-                  'Записей за этот день нет.',
-                  'No entries for this day.',
+              EmptyState(
+                icon: Icons.event_busy_outlined,
+                title: context.textFor(
+                  'Записей за этот день нет',
+                  'No entries for this day',
                 ),
               ),
             ...entryCards(context, entries, widget.catalog, _open),

@@ -10,6 +10,7 @@ import 'diary_screens.dart';
 import 'practice_alarms.dart';
 import 'sound_settings.dart';
 import 'ui.dart';
+import 'more_screen.dart';
 import 'progress_screen.dart';
 
 void main() => runApp(const SadhanaApp());
@@ -69,7 +70,7 @@ class _SadhanaAppState extends State<SadhanaApp> {
   );
 }
 
-enum DiaryTab { today, history, progress }
+enum DiaryTab { today, history, progress, more }
 
 class DiaryHome extends StatefulWidget {
   const DiaryHome({
@@ -284,9 +285,9 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _showSettings() => Navigator.of(context).push<void>(
-    MaterialPageRoute(builder: (_) => const SoundSettingsScreen()),
-  );
+  Future<void> _showSettings() => Navigator.of(
+    context,
+  ).push<void>(MaterialPageRoute(builder: (_) => const SoundSettingsScreen()));
 
   Future<void> _newEntry(Practice practice, {DateTime? day}) async {
     if (await editEntry(context, widget.store, practice, newEntryDay: day) &&
@@ -357,137 +358,163 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: colors.surfaceContainer,
-        titleSpacing: 0,
-        excludeHeaderSemantics: true,
-        title: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-          children: [
-            IconButton(
-              tooltip: context.textFor('Будильники', 'Alarms'),
-              onPressed: _showAlarms,
-              icon: const Icon(Icons.alarm_rounded),
-            ),
-            IconButton(
-              tooltip: context.textFor('Каталог практик', 'Practice catalog'),
-              onPressed: _showCatalog,
-              icon: const Icon(Icons.tune_rounded),
-            ),
-            PopupMenuButton<String>(
-              tooltip: context.textFor('Язык приложения', 'App language'),
-              icon: const Icon(Icons.language_rounded),
-              onSelected: _setLanguage,
-              itemBuilder: (_) => [
-                CheckedPopupMenuItem(
-                  value: 'ru',
-                  checked: context.russian,
-                  child: const Text('Русский'),
-                ),
-                CheckedPopupMenuItem(
-                  value: 'en',
-                  checked: !context.russian,
-                  child: const Text('English'),
-                ),
-              ],
-            ),
-            IconButton(
-              tooltip: context.textFor('Резервная копия', 'Backup'),
-              onPressed: _showBackup,
-              icon: const Icon(Icons.backup_outlined),
-            ),
-            IconButton(
-              tooltip: context.textFor('Настройки', 'Settings'),
-              onPressed: _showSettings,
-              icon: const Icon(Icons.settings_outlined),
-            ),
-          ],
-        ),
-      ),
-      body: SafeArea(
-        top: false,
-        bottom: false,
-        child: IndexedStack(
-          index: _tab.index,
-          children: [
-            AsyncContent(
-              future: _progress,
-              onRetry: _refresh,
-              builder: (progress) {
-                final isYesterday = _showYesterday;
-                final day = isYesterday ? previousDay(_day) : _day;
-                final selected = dayKey(day);
-                return TodayScreen(
-                  day: day,
-                  isYesterday: isYesterday,
-                  onSwitchDay: () =>
-                      setState(() => _showYesterday = !_showYesterday),
-                  entries: progress.entries
-                      .where((entry) => entry.day == selected)
-                      .toList(),
-                  regularity: isYesterday
-                      ? const {}
-                      : progress.regularity.current,
-                  active: _active,
-                  catalog: _catalog,
-                  onCatalog: _showCatalog,
-                  onNew: (practice) =>
-                      _newEntry(practice, day: isYesterday ? day : null),
-                  onTimer: _openTimer,
-                  onPracticeEntries: _showPracticeEntries,
-                  onEntry: _showEntry,
-                );
-              },
-            ),
-            AsyncContent(
-              future: _days,
-              onRetry: _refresh,
-              builder: (days) => HistoryScreen(
-                days: days,
-                catalog: _catalog,
-                store: widget.store,
-                onChange: _refresh,
-              ),
-            ),
-            AsyncContent(
-              future: _progress,
-              onRetry: _refresh,
-              builder: (progress) => ProgressScreen(
-                day: progress.day,
-                entries: progress.entries,
-                regularity: progress.regularity.forEntries,
-                formulas: _formulas,
-                catalog: _catalog,
-              ),
-            ),
-          ],
-        ),
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab.index,
-        backgroundColor: colors.surfaceContainer,
-        onDestinationSelected: (index) =>
-            setState(() => _tab = DiaryTab.values[index]),
-        destinations: [
-          NavigationDestination(
-            icon: const Icon(Icons.today_outlined),
-            selectedIcon: const Icon(Icons.today_rounded),
-            label: context.textFor('Сегодня', 'Today'),
+  PreferredSizeWidget _appBar(BuildContext context) {
+    final theme = Theme.of(context);
+    if (_tab != DiaryTab.today) {
+      return AppBar(
+        title: Text(switch (_tab) {
+          DiaryTab.history => context.textFor('История', 'History'),
+          DiaryTab.progress => context.textFor('Прогресс', 'Progress'),
+          _ => context.textFor('Ещё', 'More'),
+        }),
+      );
+    }
+    final day = _showYesterday ? previousDay(_day) : _day;
+    return AppBar(
+      toolbarHeight: 64,
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            _showYesterday
+                ? context.textFor('Вчера', 'Yesterday')
+                : context.textFor('Сегодня', 'Today'),
           ),
-          NavigationDestination(
-            icon: const Icon(Icons.history_rounded),
-            label: context.textFor('История', 'History'),
-          ),
-          NavigationDestination(
-            icon: const Icon(Icons.insights_outlined),
-            label: context.textFor('Прогресс', 'Progress'),
+          Text(
+            context.dayDate(day),
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
         ],
       ),
+      actions: [
+        IconButton(
+          tooltip: context.textFor(
+            'Показать вчерашний день',
+            'Go to yesterday',
+          ),
+          onPressed: _showYesterday
+              ? null
+              : () => setState(() => _showYesterday = true),
+          icon: const Icon(Icons.chevron_left_rounded),
+        ),
+        IconButton(
+          tooltip: context.textFor(
+            'Показать сегодняшний день',
+            'Return to today',
+          ),
+          onPressed: _showYesterday
+              ? () => setState(() => _showYesterday = false)
+              : null,
+          icon: const Icon(Icons.chevron_right_rounded),
+        ),
+        const SizedBox(width: Space.xs),
+      ],
     );
   }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: _appBar(context),
+    body: SafeArea(
+      top: false,
+      bottom: false,
+      child: IndexedStack(
+        index: _tab.index,
+        children: [
+          AsyncContent(
+            future: _progress,
+            onRetry: _refresh,
+            builder: (progress) {
+              final isYesterday = _showYesterday;
+              final day = isYesterday ? previousDay(_day) : _day;
+              final selected = dayKey(day);
+              final entries = progress.entries
+                  .where((entry) => entry.day == selected)
+                  .toList();
+              return TodayScreen(
+                day: day,
+                isYesterday: isYesterday,
+                entries: entries,
+                points:
+                    dailyPoints(
+                      entries,
+                      _formulas,
+                      catalog: _catalog,
+                      regularity: progress.regularity.forEntries,
+                    )[selected] ??
+                    0,
+                regularity: isYesterday
+                    ? const {}
+                    : progress.regularity.current,
+                active: _active,
+                catalog: _catalog,
+                onCatalog: _showCatalog,
+                onNew: (practice) =>
+                    _newEntry(practice, day: isYesterday ? day : null),
+                onTimer: _openTimer,
+                onPracticeEntries: _showPracticeEntries,
+                onEntry: _showEntry,
+              );
+            },
+          ),
+          AsyncContent(
+            future: _days,
+            onRetry: _refresh,
+            builder: (days) => HistoryScreen(
+              days: days,
+              catalog: _catalog,
+              store: widget.store,
+              onChange: _refresh,
+            ),
+          ),
+          AsyncContent(
+            future: _progress,
+            onRetry: _refresh,
+            builder: (progress) => ProgressScreen(
+              day: progress.day,
+              entries: progress.entries,
+              regularity: progress.regularity.forEntries,
+              formulas: _formulas,
+              catalog: _catalog,
+            ),
+          ),
+          MoreScreen(
+            onCatalog: _showCatalog,
+            onAlarms: _showAlarms,
+            onSounds: _showSettings,
+            onLanguage: _setLanguage,
+            onBackup: _showBackup,
+          ),
+        ],
+      ),
+    ),
+    bottomNavigationBar: NavigationBar(
+      selectedIndex: _tab.index,
+      onDestinationSelected: (index) =>
+          setState(() => _tab = DiaryTab.values[index]),
+      destinations: [
+        NavigationDestination(
+          icon: const Icon(Icons.wb_sunny_outlined),
+          selectedIcon: const Icon(Icons.wb_sunny_rounded),
+          label: context.textFor('Сегодня', 'Today'),
+        ),
+        NavigationDestination(
+          icon: const Icon(Icons.calendar_month_outlined),
+          selectedIcon: const Icon(Icons.calendar_month_rounded),
+          label: context.textFor('История', 'History'),
+        ),
+        NavigationDestination(
+          icon: const Icon(Icons.insights_outlined),
+          selectedIcon: const Icon(Icons.insights_rounded),
+          label: context.textFor('Прогресс', 'Progress'),
+        ),
+        NavigationDestination(
+          icon: const Icon(Icons.more_horiz_rounded),
+          label: context.textFor('Ещё', 'More'),
+        ),
+      ],
+    ),
+  );
 }

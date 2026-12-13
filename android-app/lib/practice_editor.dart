@@ -5,34 +5,17 @@ import 'number_picker.dart';
 import 'points_settings.dart';
 import 'ui.dart';
 
-Future<bool> confirmPracticeDeletion(
-  BuildContext context,
-  Practice practice,
-) async {
+Future<bool> confirmPracticeDeletion(BuildContext context, Practice practice) {
   final title = context.practiceTitle(practice);
-  return await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(context.textFor('Удалить практику?', 'Delete practice?')),
-          content: Text(
-            context.textFor(
-              '«$title» исчезнет из каталога. Записи и очки сохранятся.',
-              '“$title” will disappear from the catalog. Its entries and points will be kept.',
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: Text(context.textFor('Отмена', 'Cancel')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: Text(context.textFor('Удалить', 'Delete')),
-            ),
-          ],
-        ),
-      ) ??
-      false;
+  return confirmDestructive(
+    context,
+    title: context.textFor('Удалить практику?', 'Delete practice?'),
+    message: context.textFor(
+      '«$title» исчезнет из каталога. Записи и очки сохранятся.',
+      '“$title” will disappear from the catalog. Its entries and points will be kept.',
+    ),
+    confirm: context.textFor('Удалить', 'Delete'),
+  );
 }
 
 class PracticeEditor extends StatefulWidget {
@@ -110,24 +93,52 @@ class _PracticeEditorState extends State<PracticeEditor> {
   }
 
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: !_saving,
-    child: Scaffold(
-      appBar: AppBar(
-        title: Text(
-          widget.practice == null
-              ? context.textFor('Новая практика', 'New practice')
-              : context.textFor('Редактировать практику', 'Edit practice'),
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    void onSave() {
+      if (_form.currentState!.validate()) _persist(_changes());
+    }
+
+    return PopScope(
+      canPop: !_saving,
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(
+            widget.practice == null
+                ? context.textFor('Новая практика', 'New practice')
+                : context.textFor('Изменить практику', 'Edit practice'),
+          ),
+          actions: [
+            if (widget.practice != null)
+              IconButton(
+                tooltip: context.textFor('Удалить практику', 'Delete practice'),
+                onPressed: _saving ? null : _delete,
+                icon: Icon(Icons.delete_outline_rounded, color: colors.error),
+              ),
+            const SizedBox(width: Space.xs),
+          ],
         ),
-      ),
-      body: SafeArea(
-        child: Form(
-          key: _form,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+        bottomNavigationBar: BottomActionBar(
+          children: [
+            FilledButton(
+              onPressed: _saving ? null : onSave,
+              child: Text(context.textFor('Сохранить', 'Save')),
+            ),
+          ],
+        ),
+        body: SafeArea(
+          top: false,
+          bottom: false,
+          child: Form(
+            key: _form,
+            child: ListView(
+              padding: Space.page,
               children: [
+                SectionLabel(
+                  context.textFor('Название', 'Name'),
+                  padding: const EdgeInsets.only(bottom: Space.s),
+                ),
                 TextFormField(
                   controller: _titleRu,
                   enabled: !_saving,
@@ -143,7 +154,7 @@ class _PracticeEditorState extends State<PracticeEditor> {
                       ? context.textFor('Введите название', 'Enter a name')
                       : null,
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: Space.m),
                 TextFormField(
                   controller: _titleEn,
                   enabled: !_saving,
@@ -154,55 +165,71 @@ class _PracticeEditorState extends State<PracticeEditor> {
                       'English name',
                     ),
                     helperText: context.textFor(
-                      'Можно указать название на одном языке',
+                      'Достаточно заполнить одно из полей',
                       'One name is enough',
                     ),
                   ),
                 ),
-                const SizedBox(height: 12),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(context.textFor('Таймер', 'Timer')),
-                  value: _timed,
-                  onChanged: _saving
-                      ? null
-                      : (value) => setState(() => _timed = value),
-                ),
-                if (_timed)
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      context.textFor('Интервальные тики', 'Interval ticks'),
-                    ),
-                    value: _supportsTicks,
-                    onChanged: _saving
-                        ? null
-                        : (value) => setState(() {
-                            _supportsTicks = value;
-                            _ticksByDefault = value;
-                          }),
-                  ),
-                if (_timed && _supportsTicks)
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      context.textFor(
-                        'Включать тики по умолчанию',
-                        'Enable ticks by default',
+                SectionLabel(context.textFor('Таймер', 'Timer')),
+                Sheet(
+                  padding: const EdgeInsets.symmetric(vertical: Space.xs),
+                  child: Column(
+                    children: [
+                      SwitchListTile(
+                        title: Text(context.textFor('Таймер', 'Timer')),
+                        subtitle: Text(
+                          context.textFor(
+                            'Кнопка таймера на экране «Сегодня» и замер времени',
+                            'A timer button on Today and measured time',
+                          ),
+                        ),
+                        value: _timed,
+                        onChanged: _saving
+                            ? null
+                            : (value) => setState(() => _timed = value),
                       ),
-                    ),
-                    value: _ticksByDefault,
-                    onChanged: _saving
-                        ? null
-                        : (value) => setState(() => _ticksByDefault = value),
+                      if (_timed)
+                        SwitchListTile(
+                          title: Text(
+                            context.textFor(
+                              'Интервальные тики',
+                              'Interval ticks',
+                            ),
+                          ),
+                          value: _supportsTicks,
+                          onChanged: _saving
+                              ? null
+                              : (value) => setState(() {
+                                  _supportsTicks = value;
+                                  _ticksByDefault = value;
+                                }),
+                        ),
+                      if (_timed && _supportsTicks)
+                        SwitchListTile(
+                          title: Text(
+                            context.textFor(
+                              'Включать тики по умолчанию',
+                              'Enable ticks by default',
+                            ),
+                          ),
+                          value: _ticksByDefault,
+                          onChanged: _saving
+                              ? null
+                              : (value) =>
+                                    setState(() => _ticksByDefault = value),
+                        ),
+                    ],
                   ),
-                const SizedBox(height: 12),
+                ),
+                SectionLabel(
+                  context.textFor('Запись и очки', 'Logging and points'),
+                ),
                 DropdownButtonFormField<PointsSource>(
                   initialValue: _metric,
                   isExpanded: true,
                   decoration: InputDecoration(
                     labelText: context.textFor(
-                      'Число в записи',
+                      'Что записывать',
                       'Number to log',
                     ),
                   ),
@@ -225,7 +252,7 @@ class _PracticeEditorState extends State<PracticeEditor> {
                       : (value) => setState(() => _metric = value!),
                 ),
                 if (_metric == PointsSource.quantity) ...[
-                  const SizedBox(height: 12),
+                  const SizedBox(height: Space.m),
                   TextFormField(
                     controller: _unit,
                     enabled: !_saving,
@@ -247,7 +274,7 @@ class _PracticeEditorState extends State<PracticeEditor> {
                         : null,
                   ),
                 ],
-                const SizedBox(height: 12),
+                const SizedBox(height: Space.m),
                 NumberPickerField(
                   label: context.textFor(
                     'Коэффициент по умолчанию',
@@ -260,43 +287,28 @@ class _PracticeEditorState extends State<PracticeEditor> {
                   onChanged: (value) =>
                       setState(() => _coefficient = value!.toDouble()),
                 ),
-                if (widget.hasFormulaOverride)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(
-                      context.textFor(
-                        'Действует сохранённая формула. Чтобы применить новые значения, выберите «По умолчанию» в расчёте очков и сохраните.',
-                        'A saved formula is active. To apply the new defaults, choose Restore defaults in the points formula and save.',
-                      ),
-                    ),
+                const SizedBox(height: Space.s),
+                Text(
+                  widget.hasFormulaOverride
+                      ? context.textFor(
+                          'Сейчас действует своя формула из «Очков» в каталоге. '
+                              'Чтобы применить эти значения, нажмите там «По умолчанию» и сохраните.',
+                          'A custom formula from Points in the catalog is active. '
+                              'To apply these values, choose Restore defaults there and save.',
+                        )
+                      : context.textFor(
+                          'Очки = число × коэффициент × рейтинг.',
+                          'Points = number × coefficient × rating.',
+                        ),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
                   ),
-                const SizedBox(height: 18),
-                FilledButton(
-                  onPressed: _saving
-                      ? null
-                      : () {
-                          if (_form.currentState!.validate()) {
-                            _persist(_changes());
-                          }
-                        },
-                  child: Text(context.textFor('Сохранить', 'Save')),
                 ),
-                if (widget.practice != null)
-                  TextButton.icon(
-                    onPressed: _saving ? null : _delete,
-                    icon: const Icon(Icons.delete_outline_rounded),
-                    label: Text(
-                      context.textFor('Удалить практику', 'Delete practice'),
-                    ),
-                    style: TextButton.styleFrom(
-                      foregroundColor: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
               ],
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

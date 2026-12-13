@@ -90,7 +90,12 @@ void main() {
       final save = find.widgetWithText(FilledButton, 'Save');
       await tester.pumpWidget(const SadhanaApp());
       await tester.pumpAndSettle();
-      await tap(find.byTooltip('Practice catalog'));
+      Future<void> openCatalog() async {
+        await tap(find.text('More'));
+        await tap(find.text('Practice catalog'));
+      }
+
+      await openCatalog();
       final add = find.text('Add practice');
       expect(
         tester
@@ -123,9 +128,12 @@ void main() {
       await tap(find.byType(BackButton));
       await tap(find.byTooltip('App language'));
       await tap(find.widgetWithText(CheckedPopupMenuItem<String>, 'Русский'));
+      await tap(find.text('Сегодня').last);
       expect(find.text('Отжимания'), findsOneWidget);
+      await tap(find.text('Ещё'));
       await tap(find.byTooltip('Язык приложения'));
       await tap(find.widgetWithText(CheckedPopupMenuItem<String>, 'English'));
+      await tap(find.text('Today').last);
       await tap(find.byTooltip('Open timer'));
       expect(
         tester
@@ -142,13 +150,16 @@ void main() {
       expect(entries.single['quantity'], 8);
       expect(entries.single['unit_label'], 'repetitions');
 
-      await tap(find.byTooltip('Practice catalog'));
+      await openCatalog();
       await tester.scrollUntilVisible(find.text('Push-ups'), 350);
       final card = find
           .ancestor(of: find.text('Push-ups'), matching: find.byType(Column))
           .first;
       await tap(
-        find.descendant(of: card, matching: find.byTooltip('Edit practice')),
+        find.descendant(
+          of: card,
+          matching: find.widgetWithText(TextButton, 'Edit'),
+        ),
       );
       await enter('English name', 'Strength');
       await enter('What the number means', 'sets');
@@ -167,7 +178,7 @@ void main() {
       await tap(save);
       expect(entries.single['unit_label'], 'repetitions');
 
-      await tap(find.byTooltip('Practice catalog'));
+      await openCatalog();
       await tester.scrollUntilVisible(find.text('Strength'), 350);
       final renamedCard = find
           .ancestor(of: find.text('Strength'), matching: find.byType(Column))
@@ -190,6 +201,7 @@ void main() {
       await tap(find.widgetWithText(FilledButton, 'Delete'));
       expect(find.text('Strength'), findsNothing);
       await tap(find.byType(BackButton));
+      await tap(find.text('Today'));
       expect(find.byTooltip('Log practice'), findsNothing);
       expect(find.textContaining('8 repetitions'), findsOneWidget);
       await tap(find.text('Progress'));

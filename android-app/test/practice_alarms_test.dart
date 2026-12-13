@@ -89,7 +89,8 @@ void main() {
     }
 
     await tap(find.text('History'));
-    await tap(find.byTooltip('Alarms'));
+    await tap(find.text('More'));
+    await tap(find.text('Alarms'));
     await tap(find.text('Add alarm'));
     final save = find.widgetWithText(FilledButton, 'Save');
     await tap(find.text('Every day'));

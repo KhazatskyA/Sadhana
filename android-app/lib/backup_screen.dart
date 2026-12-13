@@ -16,38 +16,18 @@ class _BackupScreenState extends State<BackupScreen> {
   bool _busy = false;
   bool _processing = false;
 
-  Future<bool> _confirmImport() async {
-    return await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: Text(
-              context.textFor('Заменить историю?', 'Replace diary history?'),
-            ),
-            content: Text(
-              context.textFor(
-                'Текущая история будет удалена. Из выбранного файла загрузятся '
-                    'совместимые записи и настройки. Несовместимые данные будут пропущены.',
-                'Your current history will be deleted. Compatible entries and '
-                    'settings will be restored from the selected file. '
-                    'Incompatible data will be skipped.',
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: Text(context.textFor('Отмена', 'Cancel')),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: Text(
-                  context.textFor('Заменить историю', 'Replace history'),
-                ),
-              ),
-            ],
-          ),
-        ) ??
-        false;
-  }
+  Future<bool> _confirmImport() => confirmDestructive(
+    context,
+    title: context.textFor('Заменить историю?', 'Replace diary history?'),
+    message: context.textFor(
+      'Текущая история будет удалена. Из выбранного файла загрузятся '
+          'совместимые записи и настройки. Несовместимые данные будут пропущены.',
+      'Your current history will be deleted. Compatible entries and '
+          'settings will be restored from the selected file. '
+          'Incompatible data will be skipped.',
+    ),
+    confirm: context.textFor('Заменить историю', 'Replace history'),
+  );
 
   void _notify(String message) => ScaffoldMessenger.of(
     context,
@@ -93,61 +73,108 @@ class _BackupScreenState extends State<BackupScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: !_busy,
-    child: Scaffold(
-      appBar: AppBar(
-        title: Text(context.textFor('Резервная копия', 'Backup')),
-        leading: IconButton(
-          icon: const BackButtonIcon(),
-          tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-          onPressed: _busy ? null : () => Navigator.maybePop(context),
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    Widget action({
+      required IconData icon,
+      required String title,
+      required String subtitle,
+      required VoidCallback onTap,
+      bool danger = false,
+    }) => ListTile(
+      enabled: !_busy,
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: Space.l,
+        vertical: Space.xs,
+      ),
+      leading: Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          color: danger ? colors.errorContainer : colors.secondaryContainer,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Icon(
+          icon,
+          color: danger ? colors.onErrorContainer : colors.onSecondaryContainer,
         ),
       ),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Sheet(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Column(
-                children: [
-                  ListTile(
-                    enabled: !_busy,
-                    leading: const Icon(Icons.upload_file_outlined),
-                    title: Text(
-                      context.textFor('Экспорт БД', 'Export database'),
-                    ),
-                    subtitle: Text(
-                      context.textFor(
-                        'Сохранить историю и настройки в файл SQLite',
-                        'Save history and settings to a SQLite file',
-                      ),
-                    ),
-                    onTap: () => _run(export: true),
-                  ),
-                  const Divider(height: 1, indent: 16, endIndent: 16),
-                  ListTile(
-                    enabled: !_busy,
-                    leading: const Icon(Icons.file_download_outlined),
-                    title: Text(
-                      context.textFor('Импорт БД', 'Import database'),
-                    ),
-                    subtitle: Text(
-                      context.textFor(
-                        'Восстановить данные из файла SQLite',
-                        'Restore data from a SQLite file',
-                      ),
-                    ),
-                    onTap: () => _run(export: false),
-                  ),
-                ],
+      title: Text(title),
+      subtitle: Text(subtitle),
+      trailing: const Icon(Icons.chevron_right_rounded),
+      onTap: onTap,
+    );
+
+    return PopScope(
+      canPop: !_busy,
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(context.textFor('Резервная копия', 'Backup')),
+          leading: IconButton(
+            icon: const BackButtonIcon(),
+            tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+            onPressed: _busy ? null : () => Navigator.maybePop(context),
+          ),
+        ),
+        body: SafeArea(
+          top: false,
+          child: ListView(
+            padding: Space.page,
+            children: [
+              Text(
+                context.textFor(
+                  'Дневник хранится только на телефоне. Сохраняйте копию в файл, '
+                      'чтобы не потерять записи при смене или сбросе устройства.',
+                  'The diary lives only on this phone. Save a copy to a file '
+                      'so you don’t lose entries when you change or reset the device.',
+                ),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
               ),
-            ),
-            if (_processing) const LinearProgressIndicator(),
-          ],
+              const SizedBox(height: Space.l),
+              Sheet(
+                padding: const EdgeInsets.symmetric(vertical: Space.xs),
+                child: Column(
+                  children: [
+                    action(
+                      icon: Icons.save_alt_rounded,
+                      title: context.textFor(
+                        'Сохранить копию',
+                        'Save a backup',
+                      ),
+                      subtitle: context.textFor(
+                        'Все записи и настройки в один файл',
+                        'All entries and settings in one file',
+                      ),
+                      onTap: () => _run(export: true),
+                    ),
+                    const Divider(indent: 72),
+                    action(
+                      icon: Icons.restore_rounded,
+                      title: context.textFor(
+                        'Восстановить из копии',
+                        'Restore from backup',
+                      ),
+                      subtitle: context.textFor(
+                        'Заменит текущий дневник содержимым файла',
+                        'Replaces the current diary with the file',
+                      ),
+                      onTap: () => _run(export: false),
+                      danger: true,
+                    ),
+                  ],
+                ),
+              ),
+              if (_processing) ...[
+                const SizedBox(height: Space.l),
+                const LinearProgressIndicator(),
+              ],
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

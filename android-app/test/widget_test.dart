@@ -125,15 +125,18 @@ void main() {
     await tester.pumpWidget(const SadhanaApp());
     await tester.pumpAndSettle();
     expect(find.text('Sadhana'), findsNothing);
+    expect(find.byType(NavigationDestination), findsNWidgets(4));
+    await tap(find.text('More'));
     for (final label in [
-      'Alarms',
       'Practice catalog',
-      'App language',
+      'Alarms',
+      'Sounds',
+      'Language',
       'Backup',
-      'Settings',
     ]) {
-      expect(find.byTooltip(label).hitTestable(), findsOneWidget);
+      expect(find.text(label).hitTestable(), findsOneWidget);
     }
+    await tap(find.text('Today'));
     await tap(find.text('Choose practices'));
     await tap(find.widgetWithText(SwitchListTile, 'Guru Sakash'));
     expect(active, ['guru_sakash']);
@@ -190,12 +193,7 @@ void main() {
     expect(find.text('Practice entry'), findsOneWidget);
     expect(find.text('Save'), findsNothing);
     await tap(find.byType(BackButton));
-    await tap(
-      find.descendant(
-        of: find.byKey(const ValueKey(1)),
-        matching: find.byTooltip('Edit entry'),
-      ),
-    );
+    await tap(find.byKey(const ValueKey(1)));
     await tap(find.widgetWithText(OutlinedButton, '9'));
     await tap(find.widgetWithText(FilledButton, 'Save'));
     expect(saved['rating'], 9);
@@ -235,8 +233,10 @@ void main() {
     expect(find.widgetWithText(ListTile, 'Kirtan'), findsOneWidget);
     expect(find.bySemanticsLabel('Completions today — 1'), findsOneWidget);
 
+    await tap(find.text('More'));
     await tap(find.byTooltip('App language'));
     await tap(find.widgetWithText(CheckedPopupMenuItem<String>, 'Русский'));
+    await tap(find.text('Сегодня').last);
     expect(find.byTooltip('Добавить выполнение'), findsOneWidget);
     await tap(find.byTooltip('Записи практики'));
     final deleteToday = find.descendant(
@@ -742,8 +742,14 @@ void main() {
 
         elapsed = 90;
         await tap(find.text(useTicks ? 'Stop' : 'Cancel'));
+        if (!useTicks) {
+          expect(find.text('Discard this session?'), findsOneWidget);
+          await tap(find.text('Discard'));
+        }
         expect(measured, useTicks ? 2 : null);
-        final finish = timerCalls.singleWhere((call) => call.method == 'finish');
+        final finish = timerCalls.singleWhere(
+          (call) => call.method == 'finish',
+        );
         expect(finish.arguments, isNull);
         final callsAfterFinish = timerCalls.length;
         await tester.pump(const Duration(seconds: 3));
