@@ -458,14 +458,6 @@ class _DaySummary extends StatelessWidget {
   }
 }
 
-/// Plain icon buttons in a practice row: 36 dp wide, so their icons sit
-/// 12 dp apart.
-final _narrow = IconButton.styleFrom(
-  minimumSize: const Size(36, 48),
-  fixedSize: const Size(36, 48),
-  padding: EdgeInsets.zero,
-);
-
 class _PracticeRow extends StatelessWidget {
   const _PracticeRow({
     required this.practice,
@@ -531,12 +523,20 @@ class _PracticeRow extends StatelessWidget {
                       style: theme.textTheme.titleMedium,
                     ),
                     const SizedBox(height: 2),
-                    Text(
-                      status,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: count == 0
-                            ? colors.onSurfaceVariant
-                            : colors.accentInk,
+                    // One line on every screen: a narrow one shrinks it
+                    // rather than wrapping or cutting it.
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Text(
+                        status,
+                        maxLines: 1,
+                        softWrap: false,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: count == 0
+                              ? colors.onSurfaceVariant
+                              : colors.accentInk,
+                        ),
                       ),
                     ),
                   ],
@@ -546,48 +546,16 @@ class _PracticeRow extends StatelessWidget {
                 IconButton(
                   tooltip: context.textFor('Открыть таймер', 'Open timer'),
                   onPressed: onTimer,
-                  // The triangle's own box has air on its right; hug "+".
-                  style: _narrow.copyWith(alignment: Alignment.centerRight),
                   icon: const Icon(Icons.play_arrow_rounded),
                 ),
-              // Once logged, the filled button shows how many times today
-              // (and opens those entries); "+" moves beside the timer in the
-              // same plain style.
-              if (count > 0)
-                IconButton(
-                  tooltip: context.textFor(
-                    'Добавить выполнение',
-                    'Log practice',
-                  ),
-                  onPressed: onNew,
-                  style: _narrow,
-                  icon: const Icon(Icons.add_rounded),
-                ),
-              // The same 12 dp between every pair of buttons: the narrow
-              // ones leave 6 dp each side of their icon, so 6 more here.
-              const SizedBox(width: 6),
               IconButton.filled(
-                tooltip: count > 0
-                    ? context.textFor(
-                        'Записи за день: $count',
-                        'Entries for the day: $count',
-                      )
-                    : context.textFor('Добавить выполнение', 'Log practice'),
+                tooltip: context.textFor('Добавить выполнение', 'Log practice'),
                 style: IconButton.styleFrom(
                   backgroundColor: colors.primary,
                   foregroundColor: colors.onPrimary,
                 ),
-                onPressed: count > 0 ? onEntries : onNew,
-                icon: count > 0
-                    ? SizedBox.square(
-                        dimension: 24,
-                        child: HandNumber(
-                          '$count',
-                          size: 24,
-                          color: colors.onPrimary,
-                        ),
-                      )
-                    : const Icon(Icons.add_rounded),
+                onPressed: onNew,
+                icon: const Icon(Icons.add_rounded),
               ),
             ],
           ),
