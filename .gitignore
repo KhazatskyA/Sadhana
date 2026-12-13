@@ -6,3 +6,6 @@
 *.key
 .aws/
 .codex/
+
+# Design comparison pages and sound drafts stay on this computer only
+/design-variants/

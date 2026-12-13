@@ -44,5 +44,5 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
-# Screenshots rendered by the design shots test (design-variants/*/render_shots_test.dart)
+# Screenshots rendered by the local design-comparison test
 /test/shots/

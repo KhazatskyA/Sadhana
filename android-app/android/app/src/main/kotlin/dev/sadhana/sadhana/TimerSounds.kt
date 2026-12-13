@@ -20,9 +20,8 @@ internal enum class TimerSoundKind(val key: String) {
 }
 
 /**
- * The bundled sounds (made in Magnific, see design-variants/03-sound-design:
- * take A of the practice-end sounds, take B of the ticks). Ids stay as they
- * were, so saved choices and alarms keep working.
+ * The bundled sounds, made in Magnific. Ids stay as they were, so saved
+ * choices and alarms keep working.
  */
 internal enum class TimerSound(val id: String, val kind: TimerSoundKind, val resource: Int) {
     SINGING_BOWL("singing_bowl", TimerSoundKind.FINISH, R.raw.finish_singing_bowl),
