@@ -458,6 +458,14 @@ class _DaySummary extends StatelessWidget {
   }
 }
 
+/// Plain icon buttons in a practice row: 36 dp wide, so their icons sit
+/// 12 dp apart.
+final _narrow = IconButton.styleFrom(
+  minimumSize: const Size(36, 48),
+  fixedSize: const Size(36, 48),
+  padding: EdgeInsets.zero,
+);
+
 class _PracticeRow extends StatelessWidget {
   const _PracticeRow({
     required this.practice,
@@ -538,16 +546,48 @@ class _PracticeRow extends StatelessWidget {
                 IconButton(
                   tooltip: context.textFor('Открыть таймер', 'Open timer'),
                   onPressed: onTimer,
+                  // The triangle's own box has air on its right; hug "+".
+                  style: _narrow.copyWith(alignment: Alignment.centerRight),
                   icon: const Icon(Icons.play_arrow_rounded),
                 ),
+              // Once logged, the filled button shows how many times today
+              // (and opens those entries); "+" moves beside the timer in the
+              // same plain style.
+              if (count > 0)
+                IconButton(
+                  tooltip: context.textFor(
+                    'Добавить выполнение',
+                    'Log practice',
+                  ),
+                  onPressed: onNew,
+                  style: _narrow,
+                  icon: const Icon(Icons.add_rounded),
+                ),
+              // The same 12 dp between every pair of buttons: the narrow
+              // ones leave 6 dp each side of their icon, so 6 more here.
+              const SizedBox(width: 6),
               IconButton.filled(
-                tooltip: context.textFor('Добавить выполнение', 'Log practice'),
+                tooltip: count > 0
+                    ? context.textFor(
+                        'Записи за день: $count',
+                        'Entries for the day: $count',
+                      )
+                    : context.textFor('Добавить выполнение', 'Log practice'),
                 style: IconButton.styleFrom(
                   backgroundColor: colors.primary,
                   foregroundColor: colors.onPrimary,
                 ),
-                onPressed: onNew,
-                icon: const Icon(Icons.add_rounded),
+                onPressed: count > 0 ? onEntries : onNew,
+                icon: count > 0
+                    ? SizedBox.square(
+                        dimension: 24,
+                        child: HandNumber(
+                          '$count',
+                          size: 24,
+                          color: colors.onPrimary,
+                        ),
+                      )
+                    : const Icon(Icons.add_rounded),
               ),
             ],
           ),
@@ -571,9 +611,6 @@ class _PracticeStatus extends StatelessWidget {
   final int count;
   final bool isYesterday;
   final int? regularity;
-
-  static Color ringColor(int coefficient) =>
-      HSLColor.fromAHSL(1, (coefficient - 1) * 120 / 9, 0.82, 0.42).toColor();
 
   @override
   Widget build(BuildContext context) {
@@ -607,16 +644,20 @@ class _PracticeStatus extends StatelessWidget {
         child: ExcludeSemantics(
           child: SizedBox.square(
             dimension: 48,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 220),
+            // The regularity ring, traced by hand like the stamp inside it.
+            child: Container(
               padding: const EdgeInsets.all(3),
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(
-                  width: 3,
-                  color: coefficient == null
-                      ? Colors.transparent
-                      : ringColor(coefficient),
+              decoration: ShapeDecoration(
+                shape: SketchBorder(
+                  side: BorderSide(
+                    width: 2.6,
+                    color: coefficient == null
+                        ? Colors.transparent
+                        : regularityColor(coefficient, colors.brightness),
+                  ),
+                  radius: 24,
+                  wobble: 1.2,
+                  seed: practice.id.hashCode % 50 + 7,
                 ),
               ),
               child: Badge(

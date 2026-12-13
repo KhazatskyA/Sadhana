@@ -873,3 +873,17 @@ class AsyncContent<T> extends StatelessWidget {
     },
   );
 }
+
+/// The colour of a regularity coefficient (1–10): terracotta red for many
+/// missed days, through ochre, to olive green for an unbroken run. Inks of
+/// the kraft palette, lighter on the dark paper.
+Color regularityColor(int coefficient, Brightness brightness) {
+  final dark = brightness == Brightness.dark;
+  final red = dark ? const Color(0xFFE27A5C) : const Color(0xFFB8432B);
+  final ochre = dark ? const Color(0xFFE3B85C) : const Color(0xFFC4922A);
+  final green = dark ? const Color(0xFFA7BF63) : const Color(0xFF6B8A2C);
+  final t = ((coefficient - 1) / 9).clamp(0.0, 1.0);
+  return t < 0.5
+      ? Color.lerp(red, ochre, t * 2)!
+      : Color.lerp(ochre, green, (t - 0.5) * 2)!;
+}

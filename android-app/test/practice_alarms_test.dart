@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sadhana/dial.dart';
 import 'package:sadhana/diary.dart';
 import 'package:sadhana/main.dart';
+import 'package:sadhana/ui.dart';
 
 Color renderedRingColor(WidgetTester tester, String coefficient) {
   final count = find.byTooltip(
@@ -14,7 +15,9 @@ Color renderedRingColor(WidgetTester tester, String coefficient) {
   final ring = tester.widget<DecoratedBox>(
     find.descendant(of: count, matching: find.byType(DecoratedBox)).first,
   );
-  return ((ring.decoration as BoxDecoration).border! as Border).top.color;
+  return ((ring.decoration as ShapeDecoration).shape as SketchBorder)
+      .side
+      .color;
 }
 
 void main() {
@@ -151,8 +154,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Add alarm'), findsNothing);
     expect(
-      HSLColor.fromColor(renderedRingColor(tester, '0.5')).hue,
-      closeTo(53.3, 1),
+      renderedRingColor(tester, '0.5'),
+      regularityColor(5, Brightness.light),
     );
     expect(
       tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
@@ -220,9 +223,12 @@ void main() {
     final before = renderedRingColor(tester, '0.5');
     await logCompletion();
     final after = renderedRingColor(tester, '0.6');
+    expect(before, regularityColor(5, Brightness.light));
+    expect(after, regularityColor(6, Brightness.light));
+    // One more kept day moves the ring towards green.
     expect(
-      HSLColor.fromColor(after).hue - HSLColor.fromColor(before).hue,
-      closeTo(13.3, 1),
+      HSLColor.fromColor(after).hue,
+      greaterThan(HSLColor.fromColor(before).hue),
     );
 
     await logCompletion();
