@@ -142,7 +142,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
         .length;
     return Scaffold(
       appBar: AppBar(
-        title: Text(context.textFor('Каталог практик', 'Practice catalog')),
+        title: OneLine(
+          Text(context.textFor('Каталог практик', 'Practice catalog')),
+        ),
       ),
       bottomNavigationBar: BottomActionBar(
         children: [
@@ -219,29 +221,36 @@ class _CatalogScreenState extends State<CatalogScreen> {
                     ),
                     child: Row(
                       children: [
-                        InkLink(
-                          context.textFor('Очки', 'Points'),
-                          onPressed: pending
-                              ? null
-                              : () => _editFormula(practice),
-                          leading: DoodleIcon(
-                            Doodle.star,
-                            size: 18,
-                            color: colors.accentInk,
+                        // The links wrap under each other on a narrow
+                        // screen instead of running off it.
+                        Expanded(
+                          child: Wrap(
+                            children: [
+                              InkLink(
+                                context.textFor('Очки', 'Points'),
+                                onPressed: pending
+                                    ? null
+                                    : () => _editFormula(practice),
+                                leading: DoodleIcon(
+                                  Doodle.star,
+                                  size: 18,
+                                  color: colors.accentInk,
+                                ),
+                              ),
+                              InkLink(
+                                context.textFor('Изменить', 'Edit'),
+                                onPressed: pending
+                                    ? null
+                                    : () => _editPractice(practice),
+                                leading: DoodleIcon(
+                                  Doodle.pencil,
+                                  size: 18,
+                                  color: colors.accentInk,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        InkLink(
-                          context.textFor('Изменить', 'Edit'),
-                          onPressed: pending
-                              ? null
-                              : () => _editPractice(practice),
-                          leading: DoodleIcon(
-                            Doodle.pencil,
-                            size: 18,
-                            color: colors.accentInk,
-                          ),
-                        ),
-                        const Spacer(),
                         IconButton(
                           tooltip: context.textFor(
                             'Удалить практику',
@@ -518,9 +527,15 @@ class _PracticeRow extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      context.practiceTitle(practice),
-                      style: theme.textTheme.titleMedium,
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Text(
+                        context.practiceTitle(practice),
+                        maxLines: 1,
+                        softWrap: false,
+                        style: theme.textTheme.titleMedium,
+                      ),
                     ),
                     const SizedBox(height: 2),
                     // One line on every screen: a narrow one shrinks it
@@ -769,7 +784,7 @@ Iterable<Widget> entryCards(
           ),
           horizontalTitleGap: Space.m,
           leading: PracticeMark(practice),
-          title: Text(context.practiceTitle(practice)),
+          title: OneLine(Text(context.practiceTitle(practice))),
           subtitle: Text(
             [
               _entryDetails(context, entry).join(' · '),
@@ -876,10 +891,12 @@ class _PracticeEntriesScreenState extends State<PracticeEntriesScreen> {
       canPop: !_deleting,
       child: Scaffold(
         appBar: AppBar(
-          title: Text(
-            context.practiceTitle(widget.practice),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+          title: OneLine(
+            Text(
+              context.practiceTitle(widget.practice),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
         ),
         body: SafeArea(
@@ -931,8 +948,8 @@ class _PracticeEntriesScreenState extends State<PracticeEntriesScreen> {
                             Space.xs,
                             Space.xs,
                           ),
-                          title: Text(
-                            _entryDetails(context, entry).join(' · '),
+                          title: OneLine(
+                            Text(_entryDetails(context, entry).join(' · ')),
                           ),
                           subtitle: entry.comment == null
                               ? null
@@ -1072,28 +1089,33 @@ class HistoryScreen extends StatelessWidget {
                         seed: 7,
                       ),
                     ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          '${item.day.day}',
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            height: 1.1,
-                            fontWeight: FontWeight.w600,
-                            color: colors.onSurface,
+                    // Large text shrinks to fit the little date card.
+                    padding: const EdgeInsets.all(3),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            '${item.day.day}',
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              height: 1.1,
+                              fontWeight: FontWeight.w600,
+                              color: colors.onSurface,
+                            ),
                           ),
-                        ),
-                        Text(
-                          DateFormat.E(context.language).format(item.day),
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            height: 1.1,
-                            color: colors.onSurfaceVariant,
+                          Text(
+                            DateFormat.E(context.language).format(item.day),
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              height: 1.1,
+                              color: colors.onSurfaceVariant,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
-                  title: Text(capitalized(context.dayDate(item.day))),
+                  title: OneLine(Text(capitalized(context.dayDate(item.day)))),
                   subtitle: Text(context.entriesText(item.count)),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => Navigator.of(context).push<void>(
@@ -1154,7 +1176,9 @@ class _HistoryDayScreenState extends State<_HistoryDayScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(capitalized(context.dayDate(widget.day)))),
+    appBar: AppBar(
+      title: OneLine(Text(capitalized(context.dayDate(widget.day)))),
+    ),
     body: SafeArea(
       top: false,
       child: AsyncContent(

@@ -144,7 +144,9 @@ class _SoundSettingsScreenState extends State<SoundSettingsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, style: Theme.of(context).textTheme.titleMedium),
+                OneLine(
+                  Text(title, style: Theme.of(context).textTheme.titleMedium),
+                ),
                 const SizedBox(height: Space.xs),
                 Text(
                   detail,
@@ -199,7 +201,7 @@ class _SoundSettingsScreenState extends State<SoundSettingsScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(context.textFor('Звуки', 'Sounds'))),
+    appBar: AppBar(title: OneLine(Text(context.textFor('Звуки', 'Sounds')))),
     body: SafeArea(
       top: false,
       child: FutureBuilder(

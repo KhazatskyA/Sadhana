@@ -110,6 +110,7 @@ class NumberPickerField extends StatelessWidget {
                 child: Row(
                   children: [
                     Expanded(
+                      flex: 3,
                       child: Text(
                         label,
                         maxLines: 2,
@@ -118,21 +119,37 @@ class NumberPickerField extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: Space.m),
-                    Text(
-                      text,
-                      style: value == null
-                          ? theme.textTheme.bodyLarge?.copyWith(color: muted)
-                          : theme.textTheme.titleMedium,
-                    ),
-                    if (value != null && suffix != null) ...[
-                      const SizedBox(width: Space.xs),
-                      Text(
-                        suffix!,
-                        style: theme.textTheme.bodyLarge?.copyWith(
-                          color: muted,
+                    // With large text the value shrinks before the label
+                    // has to break a word.
+                    Flexible(
+                      flex: 2,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              text,
+                              style: value == null
+                                  ? theme.textTheme.bodyLarge?.copyWith(
+                                      color: muted,
+                                    )
+                                  : theme.textTheme.titleMedium,
+                            ),
+                            if (value != null && suffix != null) ...[
+                              const SizedBox(width: Space.xs),
+                              Text(
+                                suffix!,
+                                style: theme.textTheme.bodyLarge?.copyWith(
+                                  color: muted,
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
-                    ],
+                    ),
                     const SizedBox(width: Space.xs),
                     Icon(Icons.unfold_more_rounded, size: 20, color: muted),
                   ],
@@ -185,9 +202,8 @@ class ChoiceField<T> extends StatelessWidget {
                   Space.l,
                   Space.s,
                 ),
-                child: Text(
-                  label,
-                  style: Theme.of(context).textTheme.headlineSmall,
+                child: OneLine(
+                  Text(label, style: Theme.of(context).textTheme.headlineSmall),
                 ),
               ),
               for (final (option, title) in options)
@@ -459,7 +475,10 @@ class _NumberPickerSheetState extends State<_NumberPickerSheet> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(field.label, style: Theme.of(context).textTheme.titleLarge),
+          OneLine(
+            Text(field.label, style: Theme.of(context).textTheme.titleLarge),
+            alignment: Alignment.center,
+          ),
           const SizedBox(height: 8),
           if (!field._twoDigits) ...[
             Text(context.textFor('Прокрутите для выбора', 'Scroll to choose')),

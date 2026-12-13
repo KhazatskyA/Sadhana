@@ -171,7 +171,9 @@ class _PracticeAlarmsScreenState extends State<PracticeAlarmsScreen>
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return Scaffold(
-      appBar: AppBar(title: Text(context.textFor('Будильники', 'Alarms'))),
+      appBar: AppBar(
+        title: OneLine(Text(context.textFor('Будильники', 'Alarms'))),
+      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _busy ? null : () => _edit(),
         icon: const Icon(Icons.add_alarm_rounded),
@@ -241,17 +243,19 @@ class _PracticeAlarmsScreenState extends State<PracticeAlarmsScreen>
                       Space.s,
                     ),
                     onTap: _busy ? null : () => _edit(alarm),
-                    title: Text(
-                      TimeOfDay(
-                        hour: alarm.minute ~/ 60,
-                        minute: alarm.minute % 60,
-                      ).format(context),
-                      style: theme.textTheme.headlineSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: alarm.enabled
-                            ? colors.onSurface
-                            : colors.onSurfaceVariant,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                    title: OneLine(
+                      Text(
+                        TimeOfDay(
+                          hour: alarm.minute ~/ 60,
+                          minute: alarm.minute % 60,
+                        ).format(context),
+                        style: theme.textTheme.headlineSmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: alarm.enabled
+                              ? colors.onSurface
+                              : colors.onSurfaceVariant,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
                     ),
                     subtitle: Text(
@@ -308,7 +312,7 @@ class _PermissionCard extends StatelessWidget {
           iconColor: colors.onErrorContainer,
           textColor: colors.onErrorContainer,
           leading: const Icon(Icons.warning_amber_rounded),
-          title: Text(title),
+          title: OneLine(Text(title)),
           subtitle: Text(
             context.textFor(
               'Без этого будильник может не прозвенеть',
@@ -357,7 +361,9 @@ class _AlarmEditorState extends State<_AlarmEditor> {
     final minutes = await showDialog<int>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: Text(context.textFor('Длительность звонка', 'Ring duration')),
+        title: OneLine(
+          Text(context.textFor('Длительность звонка', 'Ring duration')),
+        ),
         children: [
           for (final option in _ringMinuteOptions)
             SimpleDialogOption(
@@ -377,7 +383,7 @@ class _AlarmEditorState extends State<_AlarmEditor> {
     final sound = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: Text(context.textFor('Звук будильника', 'Alarm sound')),
+        title: OneLine(Text(context.textFor('Звук будильника', 'Alarm sound'))),
         children: [
           for (final option in practiceFinishSounds)
             SimpleDialogOption(
@@ -480,10 +486,12 @@ class _AlarmEditorState extends State<_AlarmEditor> {
       canPop: !_busy,
       child: Scaffold(
         appBar: AppBar(
-          title: Text(
-            widget.alarm == null
-                ? context.textFor('Новый будильник', 'New alarm')
-                : context.textFor('Будильник', 'Edit alarm'),
+          title: OneLine(
+            Text(
+              widget.alarm == null
+                  ? context.textFor('Новый будильник', 'New alarm')
+                  : context.textFor('Будильник', 'Edit alarm'),
+            ),
           ),
           actions: [
             if (widget.alarm != null)
@@ -567,8 +575,10 @@ class _AlarmEditorState extends State<_AlarmEditor> {
                     enabled: !_busy,
                     onTap: _pickRingMinutes,
                     leading: const Icon(Icons.timelapse_rounded),
-                    title: Text(
-                      context.textFor('Длительность звонка', 'Ring duration'),
+                    title: OneLine(
+                      Text(
+                        context.textFor('Длительность звонка', 'Ring duration'),
+                      ),
                     ),
                     subtitle: Text(context.minutesText(_ringMinutes)),
                     trailing: const Icon(Icons.chevron_right_rounded),
@@ -581,8 +591,8 @@ class _AlarmEditorState extends State<_AlarmEditor> {
                       right: Space.xs,
                     ),
                     leading: const Icon(Icons.music_note_outlined),
-                    title: Text(
-                      context.textFor('Звук будильника', 'Alarm sound'),
+                    title: OneLine(
+                      Text(context.textFor('Звук будильника', 'Alarm sound')),
                     ),
                     subtitle: Text(_soundLabel(context)),
                     // The preview plays the sound itself, without a click.
@@ -789,7 +799,8 @@ class _ClockDialState extends State<_ClockDial> {
               (turns: index / 4, text: text),
           ],
           child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: side * 0.22),
+            // Clear of the 18 and 6 written inside the track.
+            padding: EdgeInsets.symmetric(horizontal: side * 0.27),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [

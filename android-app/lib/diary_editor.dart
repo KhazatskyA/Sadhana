@@ -158,12 +158,14 @@ class _EntryEditorState extends State<EntryEditor> {
       canPop: !_busy,
       child: Scaffold(
         appBar: AppBar(
-          title: Text(
-            widget.existing == null
-                ? context.textFor('Новое выполнение', 'New entry')
-                : readOnly
-                ? context.textFor('Выполнение', 'Practice entry')
-                : context.textFor('Редактирование', 'Edit entry'),
+          title: OneLine(
+            Text(
+              widget.existing == null
+                  ? context.textFor('Новое выполнение', 'New entry')
+                  : readOnly
+                  ? context.textFor('Выполнение', 'Practice entry')
+                  : context.textFor('Редактирование', 'Edit entry'),
+            ),
           ),
           actions: [
             if (widget.existing != null && !readOnly)
@@ -622,7 +624,9 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
     final open = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(context.textFor('Сигнал пробуждения', 'Wake-up alarm')),
+        title: OneLine(
+          Text(context.textFor('Сигнал пробуждения', 'Wake-up alarm')),
+        ),
         content: Text(
           context.textFor(
             'Разрешите Sadhana устанавливать точные будильники в настройках Android. Затем вернитесь и нажмите «Старт».',
@@ -746,9 +750,11 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(Space.l, 0, Space.l, Space.s),
-              child: Text(
-                context.textFor('Сигналы практики', 'Practice signals'),
-                style: theme.textTheme.headlineSmall,
+              child: OneLine(
+                Text(
+                  context.textFor('Сигналы практики', 'Practice signals'),
+                  style: theme.textTheme.headlineSmall,
+                ),
               ),
             ),
             if (_ticksEnabled)
@@ -839,8 +845,8 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
         builder: (context) {
           final colors = Theme.of(context).colorScheme;
           return AlertDialog(
-            title: Text(
-              context.textFor('Сбросить замер?', 'Discard this session?'),
+            title: OneLine(
+              Text(context.textFor('Сбросить замер?', 'Discard this session?')),
             ),
             content: Text(
               context.textFor(
@@ -924,10 +930,12 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
       child: Scaffold(
         appBar: AppBar(
           automaticallyImplyLeading: editable,
-          title: Text(
-            context.practiceTitle(widget.practice),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+          title: OneLine(
+            Text(
+              context.practiceTitle(widget.practice),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
           actions: [
             if (!running)
@@ -1234,7 +1242,7 @@ class _PracticeAudioDialogState extends State<_PracticeAudioDialog> {
     canPop: !_busy,
     child: AlertDialog(
       scrollable: true,
-      title: Text(context.textFor('Аудио практики', 'Practice audio')),
+      title: OneLine(Text(context.textFor('Аудио практики', 'Practice audio'))),
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

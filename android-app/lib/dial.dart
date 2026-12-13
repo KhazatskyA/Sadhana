@@ -81,7 +81,8 @@ class DialFace extends StatelessWidget {
             ink: colors.onSurface,
             pencil: colors.outline,
           ),
-          child: Center(child: child),
+          // The dial's text is sized by the dial, not by the font setting.
+          child: Center(child: MediaQuery.withNoTextScaling(child: child)),
         ),
       ),
     );

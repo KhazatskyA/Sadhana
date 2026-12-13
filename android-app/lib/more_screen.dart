@@ -51,7 +51,7 @@ class MoreScreen extends StatelessWidget {
       VoidCallback? onTap,
     }) => ListTile(
       leading: DoodleIcon(icon, size: 30, color: theme.colorScheme.accentInk),
-      title: Text(title),
+      title: OneLine(Text(title)),
       subtitle: Text(subtitle),
       trailing: onTap == null ? null : const Icon(Icons.chevron_right_rounded),
       onTap: onTap,

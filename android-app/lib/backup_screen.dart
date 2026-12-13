@@ -106,7 +106,7 @@ class _BackupScreenState extends State<BackupScreen> {
           ),
         ),
       ),
-      title: Text(title),
+      title: OneLine(Text(title)),
       subtitle: Text(subtitle),
       trailing: const Icon(Icons.chevron_right_rounded),
       onTap: onTap,
@@ -116,7 +116,7 @@ class _BackupScreenState extends State<BackupScreen> {
       canPop: !_busy,
       child: Scaffold(
         appBar: AppBar(
-          title: Text(context.textFor('Резервная копия', 'Backup')),
+          title: OneLine(Text(context.textFor('Резервная копия', 'Backup'))),
           leading: IconButton(
             icon: const BackButtonIcon(),
             tooltip: MaterialLocalizations.of(context).backButtonTooltip,

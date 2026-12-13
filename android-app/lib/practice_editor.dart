@@ -104,10 +104,12 @@ class _PracticeEditorState extends State<PracticeEditor> {
       canPop: !_saving,
       child: Scaffold(
         appBar: AppBar(
-          title: Text(
-            widget.practice == null
-                ? context.textFor('Новая практика', 'New practice')
-                : context.textFor('Изменить практику', 'Edit practice'),
+          title: OneLine(
+            Text(
+              widget.practice == null
+                  ? context.textFor('Новая практика', 'New practice')
+                  : context.textFor('Изменить практику', 'Edit practice'),
+            ),
           ),
           actions: [
             if (widget.practice != null)

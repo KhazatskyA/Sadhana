@@ -390,11 +390,13 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
     final theme = Theme.of(context);
     if (_tab != DiaryTab.today) {
       return AppBar(
-        title: Text(switch (_tab) {
-          DiaryTab.history => context.textFor('История', 'History'),
-          DiaryTab.progress => context.textFor('Прогресс', 'Progress'),
-          _ => context.textFor('Ещё', 'More'),
-        }),
+        title: OneLine(
+          Text(switch (_tab) {
+            DiaryTab.history => context.textFor('История', 'History'),
+            DiaryTab.progress => context.textFor('Прогресс', 'Progress'),
+            _ => context.textFor('Ещё', 'More'),
+          }),
+        ),
       );
     }
     final day = _showYesterday ? previousDay(_day) : _day;
@@ -408,10 +410,12 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
                 ? context.textFor('Вчера', 'Yesterday')
                 : context.textFor('Сегодня', 'Today'),
           ),
-          Text(
-            context.dayDate(day),
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
+          OneLine(
+            Text(
+              context.dayDate(day),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
         ],

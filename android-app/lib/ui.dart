@@ -458,7 +458,7 @@ Future<bool> confirmDestructive(
       builder: (context) {
         final colors = Theme.of(context).colorScheme;
         return AlertDialog(
-          title: Text(title),
+          title: OneLine(Text(title)),
           content: message == null ? null : Text(message),
           actions: [
             TextButton(
@@ -670,7 +670,11 @@ class PageHeading extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(title, style: theme.textTheme.headlineSmall),
+        // Practice names may run to several lines; the lines sit close.
+        Text(
+          title,
+          style: theme.textTheme.headlineSmall?.copyWith(height: 0.95),
+        ),
         if (detail case final detail?) ...[
           const SizedBox(height: Space.xs),
           Text(
@@ -705,22 +709,37 @@ class SectionLabel extends StatelessWidget {
       padding: padding,
       child: Row(
         children: [
+          // On a small screen with large text both shrink to one line
+          // rather than breaking a word.
           Expanded(
             child: Semantics(
               header: true,
-              child: Text(
-                text,
-                style: TextStyle(
-                  fontFamily: handFont,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 23,
-                  height: 1.1,
-                  color: theme.colorScheme.onSurface,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  text,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: TextStyle(
+                    fontFamily: handFont,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 23,
+                    height: 1.1,
+                    color: theme.colorScheme.onSurface,
+                  ),
                 ),
               ),
             ),
           ),
-          ?trailing,
+          if (trailing case final trailing?)
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: AlignmentDirectional.centerEnd,
+                child: trailing,
+              ),
+            ),
         ],
       ),
     );
@@ -886,4 +905,21 @@ Color regularityColor(int coefficient, Brightness brightness) {
   return t < 0.5
       ? Color.lerp(red, ochre, t * 2)!
       : Color.lerp(ochre, green, (t - 0.5) * 2)!;
+}
+
+/// A heading kept to one line: on a small screen or with large text it
+/// shrinks a little instead of wrapping or being cut.
+class OneLine extends StatelessWidget {
+  const OneLine(
+    this.child, {
+    this.alignment = AlignmentDirectional.centerStart,
+    super.key,
+  });
+
+  final Widget child;
+  final AlignmentGeometry alignment;
+
+  @override
+  Widget build(BuildContext context) =>
+      FittedBox(fit: BoxFit.scaleDown, alignment: alignment, child: child);
 }

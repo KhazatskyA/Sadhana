@@ -96,7 +96,9 @@ class _PointsSettingsScreenState extends State<PointsSettingsScreen> {
       canPop: !_saving,
       child: Scaffold(
         appBar: AppBar(
-          title: Text(context.textFor('Расчёт очков', 'Points formula')),
+          title: OneLine(
+            Text(context.textFor('Расчёт очков', 'Points formula')),
+          ),
         ),
         bottomNavigationBar: BottomActionBar(
           children: [
