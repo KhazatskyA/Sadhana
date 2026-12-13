@@ -137,9 +137,9 @@ class _PointsSettingsScreenState extends State<PointsSettingsScreen> {
                 const SizedBox(height: Space.l),
                 Container(
                   padding: const EdgeInsets.all(Space.l),
-                  decoration: BoxDecoration(
+                  decoration: ShapeDecoration(
                     color: colors.primaryContainer,
-                    borderRadius: BorderRadius.circular(cardRadius),
+                    shape: sketch(colors, seed: 31),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -232,7 +232,7 @@ class _PointsSettingsScreenState extends State<PointsSettingsScreen> {
                           child: Icon(
                             Icons.circle,
                             size: 6,
-                            color: colors.primary,
+                            color: colors.accentInk,
                           ),
                         ),
                         Expanded(

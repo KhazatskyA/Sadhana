@@ -26,6 +26,7 @@ class _SadhanaAppState extends State<SadhanaApp> {
   final _store = const DiaryStore();
   late Future<DiaryPreferences> _preferences = _store.preferences();
   Locale? _locale;
+  ThemeMode? _themeMode;
 
   @override
   Widget build(BuildContext context) => FutureBuilder(
@@ -43,6 +44,7 @@ class _SadhanaAppState extends State<SadhanaApp> {
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: diaryTheme(Brightness.light),
       darkTheme: diaryTheme(Brightness.dark),
+      themeMode: _themeMode ?? snapshot.data?.themeMode ?? ThemeMode.system,
       home: switch (snapshot) {
         AsyncSnapshot(connectionState: ConnectionState.waiting) =>
           const Scaffold(body: BusyIndicator()),
@@ -50,12 +52,18 @@ class _SadhanaAppState extends State<SadhanaApp> {
           key: ObjectKey(snapshot.data!),
           store: _store,
           preferences: snapshot.data!,
+          themeMode: _themeMode ?? snapshot.data!.themeMode,
           onLanguage: (language) async {
             await _store.setLanguage(language);
             if (mounted) setState(() => _locale = Locale(language));
           },
+          onThemeMode: (mode) async {
+            await _store.setThemeMode(mode);
+            if (mounted) setState(() => _themeMode = mode);
+          },
           onRestored: () => setState(() {
             _locale = null;
+            _themeMode = null;
             _preferences = _store.preferences();
           }),
         ),
@@ -78,12 +86,16 @@ class DiaryHome extends StatefulWidget {
     required this.preferences,
     required this.onLanguage,
     required this.onRestored,
+    this.themeMode = ThemeMode.system,
+    this.onThemeMode,
     super.key,
   });
 
   final DiaryStore store;
   final DiaryPreferences preferences;
+  final ThemeMode themeMode;
   final Future<void> Function(String) onLanguage;
+  final Future<void> Function(ThemeMode)? onThemeMode;
   final VoidCallback onRestored;
 
   @override
@@ -96,6 +108,7 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
   late final _timerSettings = {...widget.preferences.timerSettings};
   late final _audioFiles = {...widget.preferences.audioFiles};
   late final _formulas = {...widget.preferences.formulas};
+  late TimerFocus _timerFocus = widget.preferences.timerFocus;
   late final _catalog = {...widget.preferences.catalog};
   DateTime _day = calendarDay(DateTime.now());
   bool _showYesterday = false;
@@ -157,6 +170,9 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
           practice,
           resuming: session != null,
           initialElapsed: session?['elapsed'] as int? ?? 0,
+          sessionWake: session == null
+              ? null
+              : (seconds: session['wakeSeconds'] as int?),
         );
       }
     } catch (error) {
@@ -192,6 +208,14 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
   Future<void> _setLanguage(String language) async {
     try {
       await widget.onLanguage(language);
+    } catch (_) {
+      if (mounted) showStorageError(context);
+    }
+  }
+
+  Future<void> _setThemeMode(ThemeMode mode) async {
+    try {
+      await widget.onThemeMode?.call(mode);
     } catch (_) {
       if (mounted) showStorageError(context);
     }
@@ -300,6 +324,7 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
     Practice practice, {
     bool resuming = false,
     int initialElapsed = 0,
+    ({int? seconds})? sessionWake,
   }) async {
     final alarmOpens = _alarmOpens;
     final measuredMinutes = await Navigator.of(context).push<int>(
@@ -307,12 +332,15 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
         builder: (context) => TimerScreen(
           resuming: resuming,
           initialElapsed: initialElapsed,
+          sessionWake: sessionWake,
           preserveSessionOnDispose: () => alarmOpens != _alarmOpens,
           practice: practice,
           store: widget.store,
           settings:
               _timerSettings[practice.id] ??
               widget.preferences.defaultTimerSettings(practice),
+          focus: _timerFocus,
+          onFocusChanged: (focus) => _timerFocus = focus,
           onSettingsChanged: (settings) =>
               _timerSettings[practice.id] = settings,
           audioNames: _audioFiles[practice.id] ?? const [],
@@ -485,34 +513,39 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
             onAlarms: _showAlarms,
             onSounds: _showSettings,
             onLanguage: _setLanguage,
+            themeMode: widget.themeMode,
+            onThemeMode: _setThemeMode,
             onBackup: _showBackup,
           ),
         ],
       ),
     ),
-    bottomNavigationBar: NavigationBar(
-      selectedIndex: _tab.index,
-      onDestinationSelected: (index) =>
-          setState(() => _tab = DiaryTab.values[index]),
-      destinations: [
-        NavigationDestination(
-          icon: const Icon(Icons.wb_sunny_outlined),
-          selectedIcon: const Icon(Icons.wb_sunny_rounded),
-          label: context.textFor('Сегодня', 'Today'),
-        ),
-        NavigationDestination(
-          icon: const Icon(Icons.calendar_month_outlined),
-          selectedIcon: const Icon(Icons.calendar_month_rounded),
-          label: context.textFor('История', 'History'),
-        ),
-        NavigationDestination(
-          icon: const Icon(Icons.insights_outlined),
-          selectedIcon: const Icon(Icons.insights_rounded),
-          label: context.textFor('Прогресс', 'Progress'),
-        ),
-        NavigationDestination(
-          icon: const Icon(Icons.more_horiz_rounded),
-          label: context.textFor('Ещё', 'More'),
+    bottomNavigationBar: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const SketchDivider(),
+        NavigationBar(
+          selectedIndex: _tab.index,
+          onDestinationSelected: (index) =>
+              setState(() => _tab = DiaryTab.values[index]),
+          destinations: [
+            NavigationDestination(
+              icon: const DoodleIcon(Doodle.sun),
+              label: context.textFor('Сегодня', 'Today'),
+            ),
+            NavigationDestination(
+              icon: const DoodleIcon(Doodle.calendar),
+              label: context.textFor('История', 'History'),
+            ),
+            NavigationDestination(
+              icon: const DoodleIcon(Doodle.sprout),
+              label: context.textFor('Прогресс', 'Progress'),
+            ),
+            NavigationDestination(
+              icon: const DoodleIcon(Doodle.more),
+              label: context.textFor('Ещё', 'More'),
+            ),
+          ],
         ),
       ],
     ),

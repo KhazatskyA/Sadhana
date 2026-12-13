@@ -67,6 +67,8 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
         return mapOf(
             "active" to active,
             "language" to settings["language"],
+            "timerFocus" to settings["timer_focus"],
+            "theme" to settings["theme"],
             "interval" to (settings["interval"]?.toLongOrNull()
                 ?.takeIf { it in 1..IntervalTickWave.MAX_INTERVAL_SECONDS } ?: 30L),
             "catalog" to settings.entries.mapNotNull { (key, value) ->
@@ -361,14 +363,19 @@ internal fun readTimerSettings(id: String, value: String): Map<String, Any>? {
         val settings = JSONObject(value)
         val interval = settings.getLong("intervalSeconds")
         val wakeMinutes = settings.getLong("wakeMinutes")
-        if (interval !in 1..IntervalTickWave.MAX_INTERVAL_SECONDS || wakeMinutes !in 1..Int.MAX_VALUE) {
+        // Seconds on top of the minutes, set on the dial; older settings have none.
+        val wakeSeconds = settings.optLong("wakeSeconds", 0L)
+        if (interval !in 1..IntervalTickWave.MAX_INTERVAL_SECONDS || wakeMinutes !in 0..Int.MAX_VALUE ||
+            wakeSeconds !in 0..59 || wakeMinutes * 60 + wakeSeconds < 1
+        ) {
             return null
         }
         mapOf(
             "ticksEnabled" to settings.getBoolean("ticksEnabled"),
             "intervalSeconds" to interval,
             "wakeEnabled" to settings.getBoolean("wakeEnabled"),
-            "wakeMinutes" to wakeMinutes.toInt()
+            "wakeMinutes" to wakeMinutes.toInt(),
+            "wakeSeconds" to wakeSeconds.toInt()
         )
     } catch (_: JSONException) {
         null

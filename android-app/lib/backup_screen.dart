@@ -77,7 +77,7 @@ class _BackupScreenState extends State<BackupScreen> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     Widget action({
-      required IconData icon,
+      required Doodle icon,
       required String title,
       required String subtitle,
       required VoidCallback onTap,
@@ -88,16 +88,22 @@ class _BackupScreenState extends State<BackupScreen> {
         horizontal: Space.l,
         vertical: Space.xs,
       ),
-      leading: Container(
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          color: danger ? colors.errorContainer : colors.secondaryContainer,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Icon(
-          icon,
-          color: danger ? colors.onErrorContainer : colors.onSecondaryContainer,
+      leading: Material(
+        color: danger ? colors.primary : colors.surfaceContainerHighest,
+        shape: SketchBorder(side: inkLine(colors, width: 1.1), radius: 20),
+        child: SizedBox.square(
+          dimension: 44,
+          child: Center(
+            child: DoodleIcon(
+              icon,
+              size: 26,
+              color: danger
+                  ? colors.onPrimary
+                  : colors.brightness == Brightness.dark
+                  ? colors.onSecondaryContainer
+                  : colors.onSurfaceVariant,
+            ),
+          ),
         ),
       ),
       title: Text(title),
@@ -139,7 +145,7 @@ class _BackupScreenState extends State<BackupScreen> {
                 child: Column(
                   children: [
                     action(
-                      icon: Icons.save_alt_rounded,
+                      icon: Doodle.box,
                       title: context.textFor(
                         'Сохранить копию',
                         'Save a backup',
@@ -150,9 +156,10 @@ class _BackupScreenState extends State<BackupScreen> {
                       ),
                       onTap: () => _run(export: true),
                     ),
-                    const Divider(indent: 72),
+                    // Starts under the text: tile padding 16 + icon box 44 + gap 16.
+                    const SketchDivider(indent: 76, endIndent: Space.l),
                     action(
-                      icon: Icons.restore_rounded,
+                      icon: Doodle.restore,
                       title: context.textFor(
                         'Восстановить из копии',
                         'Restore from backup',

@@ -1,6 +1,9 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sadhana/dial.dart';
 import 'package:sadhana/diary.dart';
 import 'package:sadhana/main.dart';
 
@@ -18,7 +21,8 @@ void main() {
   testWidgets('saves several practices for selected days and opens Today', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(412, 892);
+    // Tall enough for the whole alarm form under its dial.
+    tester.view.physicalSize = const Size(412, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     const database = MethodChannel('dev.sadhana.diary/database');
@@ -84,6 +88,8 @@ void main() {
     await tester.pumpAndSettle();
 
     Future<void> tap(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.pumpAndSettle();
       await tester.tap(finder);
       await tester.pumpAndSettle();
     }
@@ -92,6 +98,24 @@ void main() {
     await tap(find.text('More'));
     await tap(find.text('Alarms'));
     await tap(find.text('Add alarm'));
+
+    // The time is turned on the dial: hours first, a turn being the day.
+    Offset ring(double turns) {
+      final dial = tester.getRect(find.bySemanticsLabel(RegExp('Alarm time')));
+      final a = turns * 2 * math.pi - math.pi / 2;
+      return dial.center +
+          Offset(math.cos(a), math.sin(a)) * dial.shortestSide / 2 * 0.75;
+    }
+
+    await tester.tapAt(ring(0.25));
+    await tester.pumpAndSettle();
+    expect(find.text('Hours'), findsOneWidget);
+    await tap(find.byType(FocusedTime));
+    expect(find.text('Minutes'), findsOneWidget);
+    await tester.tapAt(ring(0.5));
+    await tester.pumpAndSettle();
+    expect(find.text('06:30'), findsOneWidget);
+
     final save = find.widgetWithText(FilledButton, 'Save');
     await tap(find.text('Every day'));
     await tap(find.text('Guru Sakash'));
@@ -109,6 +133,7 @@ void main() {
     expect(preview?.method, 'preview');
     expect(preview?.arguments['id'], 'kalimba');
     await tap(save);
+    expect(saved?['minute'], 6 * 60 + 30);
     expect(saved?['weekdays'], 5);
     expect(saved?['enabled'], isTrue);
     expect(saved?['ringMinutes'], 3);

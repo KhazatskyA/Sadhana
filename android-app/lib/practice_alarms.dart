@@ -1,7 +1,10 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
+import 'dial.dart';
 import 'diary.dart';
 import 'sound_settings.dart';
 import 'ui.dart';
@@ -202,7 +205,7 @@ class _PracticeAlarmsScreenState extends State<PracticeAlarmsScreen>
             ],
             if (alarms.isEmpty)
               EmptyState(
-                icon: Icons.alarm_rounded,
+                doodle: Doodle.alarm,
                 title: context.textFor('Будильников пока нет', 'No alarms yet'),
                 detail: context.textFor(
                   'Будильник напомнит о практике в нужное время. '
@@ -298,7 +301,7 @@ class _PermissionCard extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: Space.s),
       child: Material(
         color: colors.errorContainer,
-        borderRadius: BorderRadius.circular(cardRadius),
+        shape: sketch(colors, seed: 19),
         clipBehavior: Clip.antiAlias,
         child: ListTile(
           onTap: onPressed,
@@ -347,10 +350,8 @@ class _AlarmEditorState extends State<_AlarmEditor> {
   };
   bool _busy = false;
 
-  Future<void> _pickTime() async {
-    final time = await showTimePicker(context: context, initialTime: _time);
-    if (mounted && time != null) setState(() => _time = time);
-  }
+  /// Which part of the time the dial turns: hours lead first.
+  TimerFocus _clockFocus = TimerFocus.minutes;
 
   Future<void> _pickRingMinutes() async {
     final minutes = await showDialog<int>(
@@ -437,6 +438,7 @@ class _AlarmEditorState extends State<_AlarmEditor> {
           },
         },
       );
+      UiSounds.play(delete ? UiSound.delete : UiSound.save);
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
         Navigator.of(context).pop(result);
       }
@@ -488,7 +490,7 @@ class _AlarmEditorState extends State<_AlarmEditor> {
               IconButton(
                 tooltip: context.textFor('Удалить будильник', 'Delete alarm'),
                 onPressed: _busy ? null : _delete,
-                icon: Icon(Icons.delete_outline_rounded, color: colors.error),
+                icon: DoodleIcon(Doodle.trash, color: colors.error),
               ),
             const SizedBox(width: Space.xs),
           ],
@@ -496,26 +498,34 @@ class _AlarmEditorState extends State<_AlarmEditor> {
         body: ListView(
           padding: Space.page,
           children: [
+            // The time is set on the same dial as the practice timer: a turn
+            // is a day for the hours, an hour for the minutes.
+            Center(
+              child: SizedBox.square(
+                dimension: math.min(
+                  300,
+                  MediaQuery.sizeOf(context).width - 2 * Space.l,
+                ),
+                child: _ClockDial(
+                  time: _time,
+                  focus: _clockFocus,
+                  onToggleFocus: () => setState(
+                    () => _clockFocus = _clockFocus == TimerFocus.minutes
+                        ? TimerFocus.seconds
+                        : TimerFocus.minutes,
+                  ),
+                  onChanged: _busy
+                      ? null
+                      : (time) => setState(() => _time = time),
+                ),
+              ),
+            ),
+            const SizedBox(height: Space.l),
             Sheet(
               padding: const EdgeInsets.symmetric(vertical: Space.xs),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  ListTile(
-                    enabled: !_busy,
-                    onTap: _pickTime,
-                    leading: const Icon(Icons.schedule_rounded),
-                    title: Text(context.textFor('Время', 'Time')),
-                    trailing: Text(
-                      _time.format(context),
-                      style: theme.textTheme.headlineSmall?.copyWith(
-                        color: colors.primary,
-                        fontWeight: FontWeight.w600,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                  const Divider(indent: 56),
                   SwitchListTile(
                     secondary: const Icon(Icons.event_repeat_rounded),
                     title: Text(context.textFor('Ежедневно', 'Every day')),
@@ -575,14 +585,17 @@ class _AlarmEditorState extends State<_AlarmEditor> {
                       context.textFor('Звук будильника', 'Alarm sound'),
                     ),
                     subtitle: Text(_soundLabel(context)),
-                    trailing: IconButton(
-                      onPressed: _busy ? null : _previewSound,
-                      tooltip: context.textFor(
-                        'Прослушать звук',
-                        'Preview sound',
+                    // The preview plays the sound itself, without a click.
+                    trailing: QuietTaps(
+                      child: IconButton(
+                        onPressed: _busy ? null : _previewSound,
+                        tooltip: context.textFor(
+                          'Прослушать звук',
+                          'Preview sound',
+                        ),
+                        color: colors.accentInk,
+                        icon: const Icon(Icons.play_circle_outline_rounded),
                       ),
-                      color: colors.primary,
-                      icon: const Icon(Icons.play_circle_outline_rounded),
                     ),
                   ),
                 ],
@@ -609,8 +622,8 @@ class _AlarmEditorState extends State<_AlarmEditor> {
                     if (!practice.archived)
                       CheckboxListTile(
                         enabled: !_busy,
-                        secondary: Icon(
-                          practiceIcon(practice),
+                        secondary: PracticeGlyph(
+                          practice,
                           color: colors.onSurfaceVariant,
                         ),
                         title: Text(context.practiceTitle(practice)),
@@ -671,9 +684,171 @@ class _DialogChoice extends StatelessWidget {
       child: Row(
         children: [
           Expanded(child: Text(label)),
-          if (selected) Icon(Icons.check_rounded, color: colors.primary),
+          if (selected) Icon(Icons.check_rounded, color: colors.accentInk),
         ],
       ),
+    );
+  }
+}
+
+/// The alarm's time on the timer's dial. With the hours leading a turn is
+/// the whole day (midnight at the top, noon at the bottom); with the
+/// minutes leading a turn is an hour, and going past twelve moves the hour.
+class _ClockDial extends StatefulWidget {
+  const _ClockDial({
+    required this.time,
+    required this.focus,
+    required this.onToggleFocus,
+    required this.onChanged,
+  });
+
+  final TimeOfDay time;
+
+  /// [TimerFocus.minutes]: the hours (the part before the colon) lead.
+  final TimerFocus focus;
+  final VoidCallback onToggleFocus;
+
+  /// Null while the dial is locked.
+  final ValueChanged<TimeOfDay>? onChanged;
+
+  @override
+  State<_ClockDial> createState() => _ClockDialState();
+}
+
+class _ClockDialState extends State<_ClockDial> {
+  /// Minutes of the day under the finger, unrounded, while turning.
+  double? _turning;
+
+  bool get _hours => widget.focus == TimerFocus.minutes;
+  int get _minutes => widget.time.hour * 60 + widget.time.minute;
+
+  static String _clock(int minutes) =>
+      '${(minutes ~/ 60).toString().padLeft(2, '0')}:'
+      '${(minutes % 60).toString().padLeft(2, '0')}';
+
+  /// The time for [value] minutes of the day: whole hours keep the minutes
+  /// when the hours turn; past midnight the day starts over.
+  int _snap(double value) {
+    if (_hours) {
+      return (value / 60).round() % 24 * 60 + widget.time.minute;
+    }
+    return value.round() % (24 * 60);
+  }
+
+  void _emit(double value) {
+    _turning = value;
+    final minutes = _snap(value);
+    if (minutes == _minutes) return;
+    HapticFeedback.selectionClick();
+    widget.onChanged?.call(
+      TimeOfDay(hour: minutes ~/ 60, minute: minutes % 60),
+    );
+  }
+
+  void _start(double turns) {
+    if (_hours) {
+      _emit((turns * 24).round() * 60.0);
+    } else {
+      _emit(widget.time.hour * 60.0 + (turns * 60).round() % 60);
+    }
+  }
+
+  void _turn(double delta) {
+    final turning = _turning;
+    if (turning != null) _emit(turning + delta * (_hours ? 24 * 60 : 60));
+  }
+
+  void _end() => setState(() => _turning = null);
+
+  void _step(int by) {
+    final minutes = (_minutes + by * (_hours ? 60 : 1)) % (24 * 60);
+    widget.onChanged?.call(
+      TimeOfDay(hour: minutes ~/ 60, minute: minutes % 60),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final minutes = _minutes;
+    final turns = _hours ? minutes / (24 * 60) : widget.time.minute / 60;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final side = math.min(box.maxWidth, box.maxHeight);
+        Widget dial = DialFace(
+          side: side,
+          arc: turns,
+          handle: turns,
+          numerals: [
+            for (final (index, text)
+                in (_hours
+                        ? const ['0', '6', '12', '18']
+                        : const ['00', '15', '30', '45'])
+                    .indexed)
+              (turns: index / 4, text: text),
+          ],
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: side * 0.22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FocusedTime(
+                  text: _clock(minutes),
+                  focus: widget.focus,
+                  onTap: widget.onToggleFocus,
+                  swapLabel: _hours
+                      ? context.textFor('Выделить минуты', 'Emphasise minutes')
+                      : context.textFor('Выделить часы', 'Emphasise hours'),
+                  style: theme.textTheme.displayLarge!.copyWith(
+                    fontSize: side * 0.2,
+                    height: 0.62,
+                    leadingDistribution: TextLeadingDistribution.even,
+                    color: colors.onSurface,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                SizedBox(height: side * 0.02),
+                Text(
+                  _hours
+                      ? context.textFor('Часы', 'Hours')
+                      : context.textFor('Минуты', 'Minutes'),
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontFamily: handFont,
+                    fontWeight: FontWeight.w700,
+                    fontSize: side * 0.06,
+                    height: 1,
+                    leadingDistribution: TextLeadingDistribution.even,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+        if (widget.onChanged != null) {
+          String spoken(int value) => _clock(value % (24 * 60));
+          final step = _hours ? 60 : 1;
+          dial = Semantics(
+            slider: true,
+            label: context.textFor('Время будильника', 'Alarm time'),
+            value: spoken(minutes),
+            increasedValue: spoken(minutes + step),
+            decreasedValue: spoken(minutes - step + 24 * 60),
+            onIncrease: () => _step(1),
+            onDecrease: () => _step(-1),
+            child: RingTurn(
+              onStart: _start,
+              onTurn: _turn,
+              onEnd: _end,
+              child: dial,
+            ),
+          );
+        }
+        return SizedBox.square(dimension: side, child: dial);
+      },
     );
   }
 }

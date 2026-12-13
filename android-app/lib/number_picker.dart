@@ -74,22 +74,196 @@ class NumberPickerField extends StatelessWidget {
             value!,
             decimals: math.max(decimalPlaces, _fractionDigits(value!)),
           );
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final muted = colors.onSurfaceVariant;
+    // A settings row: the name on the left, the value on the right.
     return Semantics(
       button: true,
       enabled: enabled,
       label: label,
       value: text,
-      child: InkWell(
-        onTap: enabled ? () => _open(context) : null,
-        borderRadius: BorderRadius.circular(16),
-        child: InputDecorator(
-          decoration: InputDecoration(
-            labelText: label,
-            suffixText: suffix,
-            suffixIcon: const Icon(Icons.unfold_more_rounded),
-            enabled: enabled,
+      child: Opacity(
+        opacity: enabled ? 1 : 0.5,
+        child: Material(
+          color: colors.surfaceContainerLowest.withValues(
+            alpha: theme.brightness == Brightness.dark ? 0.4 : 0.7,
           ),
-          child: Text(text),
+          clipBehavior: Clip.antiAlias,
+          shape: SketchBorder(
+            side: inkLine(colors, width: 1),
+            radius: 12,
+            wobble: 1.1,
+            seed: 6,
+          ),
+          child: InkWell(
+            onTap: enabled ? () => _open(context) : null,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 52),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  Space.l,
+                  Space.s,
+                  Space.s,
+                  Space.s,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        label,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium,
+                      ),
+                    ),
+                    const SizedBox(width: Space.m),
+                    Text(
+                      text,
+                      style: value == null
+                          ? theme.textTheme.bodyLarge?.copyWith(color: muted)
+                          : theme.textTheme.titleMedium,
+                    ),
+                    if (value != null && suffix != null) ...[
+                      const SizedBox(width: Space.xs),
+                      Text(
+                        suffix!,
+                        style: theme.textTheme.bodyLarge?.copyWith(
+                          color: muted,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(width: Space.xs),
+                    Icon(Icons.unfold_more_rounded, size: 20, color: muted),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A row like [NumberPickerField] for picking one of a few named options:
+/// the name on the left, the choice on the right, a list in a sheet.
+class ChoiceField<T> extends StatelessWidget {
+  const ChoiceField({
+    required this.label,
+    required this.value,
+    required this.options,
+    required this.onChanged,
+    super.key,
+  });
+
+  final String label;
+  final T value;
+  final List<(T, String)> options;
+  final ValueChanged<T> onChanged;
+
+  Future<void> _open(BuildContext context) async {
+    final picked = await showModalBottomSheet<(T,)>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (context) {
+        final colors = Theme.of(context).colorScheme;
+        return ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.7,
+          ),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.only(bottom: Space.l),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  Space.l,
+                  0,
+                  Space.l,
+                  Space.s,
+                ),
+                child: Text(
+                  label,
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+              ),
+              for (final (option, title) in options)
+                ListTile(
+                  title: Text(title),
+                  selected: option == value,
+                  selectedColor: colors.onSurface,
+                  trailing: option == value
+                      ? DoodleIcon(Doodle.check, color: colors.accentInk)
+                      : null,
+                  onTap: () => Navigator.of(context).pop((option,)),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+    if (picked != null) onChanged(picked.$1);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final text = options
+        .firstWhere((option) => option.$1 == value, orElse: () => (value, ''))
+        .$2;
+    return Semantics(
+      button: true,
+      label: label,
+      value: text,
+      child: Material(
+        color: colors.surfaceContainerLowest.withValues(
+          alpha: theme.brightness == Brightness.dark ? 0.4 : 0.7,
+        ),
+        clipBehavior: Clip.antiAlias,
+        shape: SketchBorder(
+          side: inkLine(colors, width: 1),
+          radius: 12,
+          wobble: 1.1,
+          seed: 8,
+        ),
+        child: InkWell(
+          onTap: () => _open(context),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 52),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Space.l,
+                Space.s,
+                Space.s,
+                Space.s,
+              ),
+              child: Row(
+                children: [
+                  Text(label, style: theme.textTheme.bodyMedium),
+                  const SizedBox(width: Space.m),
+                  Expanded(
+                    child: Text(
+                      text,
+                      textAlign: TextAlign.end,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium,
+                    ),
+                  ),
+                  const SizedBox(width: Space.xs),
+                  Icon(
+                    Icons.unfold_more_rounded,
+                    size: 20,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );

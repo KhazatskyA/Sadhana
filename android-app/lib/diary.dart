@@ -1,4 +1,7 @@
+import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter/services.dart';
+
+import 'ui_sounds.dart';
 
 class Practice {
   const Practice(
@@ -230,31 +233,51 @@ class TimerSettings {
     this.intervalSeconds = 30,
     this.wakeEnabled = false,
     this.wakeMinutes = 10,
+    this.wakeSeconds = 0,
   });
 
   TimerSettings.from(Map<Object?, Object?> row)
     : ticksEnabled = row['ticksEnabled'] as bool,
       intervalSeconds = row['intervalSeconds'] as int,
       wakeEnabled = row['wakeEnabled'] as bool,
-      wakeMinutes = row['wakeMinutes'] as int;
+      wakeMinutes = row['wakeMinutes'] as int,
+      wakeSeconds = row['wakeSeconds'] as int? ?? 0;
 
   final bool ticksEnabled;
   final int intervalSeconds;
   final bool wakeEnabled;
+
+  /// The countdown on the dial: whole minutes, plus [wakeSeconds] (0–59).
   final int wakeMinutes;
+  final int wakeSeconds;
+
+  /// The countdown in seconds; the wake-up alarm rings at its end.
+  int get wakeTotalSeconds => wakeMinutes * 60 + wakeSeconds;
 
   Map<String, Object> toMap() => {
     'ticksEnabled': ticksEnabled,
     'intervalSeconds': intervalSeconds,
     'wakeEnabled': wakeEnabled,
     'wakeMinutes': wakeMinutes,
+    'wakeSeconds': wakeSeconds,
   };
 }
+
+/// Which part of the running time the timer writes in full ink; the other
+/// part is pencilled in lighter.
+enum TimerFocus { minutes, seconds }
 
 class DiaryPreferences {
   DiaryPreferences(Map<Object?, Object?> row)
     : active = (row['active'] as List<Object?>).cast<String>().toSet(),
       language = row['language'] as String?,
+      timerFocus = row['timerFocus'] == 'seconds'
+          ? TimerFocus.seconds
+          : TimerFocus.minutes,
+      themeMode = ThemeMode.values.firstWhere(
+        (mode) => mode.name == row['theme'],
+        orElse: () => ThemeMode.system,
+      ),
       _legacyInterval = row['interval'] as int? ?? 30,
       audioFiles = {
         for (final entry
@@ -288,6 +311,8 @@ class DiaryPreferences {
 
   final Set<String> active;
   final String? language;
+  final TimerFocus timerFocus;
+  final ThemeMode themeMode;
   final Map<String, List<String>> audioFiles;
   final int _legacyInterval;
   final Map<String, int> _legacyWakeMinutes;
@@ -315,14 +340,17 @@ class DiaryStore {
   Future<String?> pickBackupFile({required bool export}) =>
       _database.invokeMethod<String>('pickBackupFile', {'export': export});
 
-  Future<void> exportBackup(String uri) =>
-      _database.invokeMethod('exportBackup', {'uri': uri});
+  Future<void> exportBackup(String uri) async {
+    await _database.invokeMethod('exportBackup', {'uri': uri});
+    UiSounds.play(UiSound.save);
+  }
 
   Future<({int restored, int skipped})> importBackup(String uri) async {
     final counts = (await _database.invokeMapMethod<String, int>(
       'importBackup',
       {'uri': uri},
     ))!;
+    UiSounds.play(UiSound.save);
     return (restored: counts['restored']!, skipped: counts['skipped']!);
   }
 
@@ -342,11 +370,18 @@ class DiaryStore {
       'unitLabel': practice.unitLabel,
       'archived': practice.archived,
     }))!;
+    UiSounds.play(UiSound.save);
     return Practice.from(row);
   }
 
   Future<void> setLanguage(String language) =>
       _database.invokeMethod('setLanguage', {'language': language});
+
+  Future<void> setThemeMode(ThemeMode mode) =>
+      _database.invokeMethod('setTheme', {'theme': mode.name});
+
+  Future<void> setTimerFocus(TimerFocus focus) =>
+      _database.invokeMethod('setTimerFocus', {'focus': focus.name});
 
   Future<void> setTimerSettings(String id, TimerSettings settings) =>
       _database.invokeMethod('setTimerSettings', {
@@ -424,36 +459,46 @@ class DiaryStore {
     int? quantity,
     String? unitLabel,
     String? comment,
-  }) => _database.invokeMethod('save', {
-    'id': editing?.id,
-    if (newEntryDay != null) 'day': dayKey(newEntryDay),
-    'practice_id': practice.id,
-    'rating': rating,
-    'duration_seconds': durationMinutes == null ? null : durationMinutes * 60,
-    'measured': measured,
-    'distance_km': distance,
-    'quantity': quantity,
-    'unit_label': unitLabel,
-    'comment': comment,
-  });
+  }) async {
+    await _database.invokeMethod('save', {
+      'id': editing?.id,
+      if (newEntryDay != null) 'day': dayKey(newEntryDay),
+      'practice_id': practice.id,
+      'rating': rating,
+      'duration_seconds': durationMinutes == null ? null : durationMinutes * 60,
+      'measured': measured,
+      'distance_km': distance,
+      'quantity': quantity,
+      'unit_label': unitLabel,
+      'comment': comment,
+    });
+    UiSounds.play(UiSound.check);
+  }
 
-  Future<void> delete(DiaryEntry entry) =>
-      _database.invokeMethod('delete', {'id': entry.id});
+  Future<void> delete(DiaryEntry entry) async {
+    await _database.invokeMethod('delete', {'id': entry.id});
+    UiSounds.play(UiSound.delete);
+  }
 
   Future<void> startTimer({
     required String practiceId,
     required int? intervalSeconds,
-    required int? wakeMinutes,
+    required int? wakeSeconds,
     required bool russian,
   }) => _timer.invokeMethod('start', {
     'practiceId': practiceId,
     'intervalSeconds': intervalSeconds,
-    'wakeMinutes': wakeMinutes,
+    'wakeSeconds': wakeSeconds,
     'russian': russian,
   });
 
   Future<Map<Object?, Object?>?> timerSession() =>
       _timer.invokeMapMethod<Object?, Object?>('session');
+
+  /// Moves the wake-up alarm of the running session (the end of the
+  /// countdown) to [seconds] after its start, or clears it.
+  Future<void> setTimerWake(int? seconds) =>
+      _timer.invokeMethod('setWake', {'seconds': seconds});
 
   Future<int> timerElapsed() async =>
       (await _timer.invokeMethod<int>('elapsed'))!;

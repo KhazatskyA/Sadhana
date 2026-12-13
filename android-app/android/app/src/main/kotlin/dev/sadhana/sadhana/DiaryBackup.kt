@@ -154,6 +154,8 @@ internal class DiaryBackup(private val database: DiaryDatabase) {
 
     private fun validSetting(key: String, value: String): Boolean = when {
         key == "language" -> value == "ru" || value == "en"
+        key == "timer_focus" -> value == "minutes" || value == "seconds"
+        key == "theme" -> value == "system" || value == "light" || value == "dark"
         key == "interval" -> value.toLongOrNull()?.let { it > 0 } == true
         key.startsWith("wake_minutes:") -> value.toIntOrNull()?.let { it > 0 } == true
         key.startsWith("timer_settings:") -> readTimerSettings(key.removePrefix("timer_settings:"), value) != null

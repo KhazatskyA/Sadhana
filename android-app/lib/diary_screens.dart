@@ -219,19 +219,27 @@ class _CatalogScreenState extends State<CatalogScreen> {
                     ),
                     child: Row(
                       children: [
-                        TextButton.icon(
+                        InkLink(
+                          context.textFor('Очки', 'Points'),
                           onPressed: pending
                               ? null
                               : () => _editFormula(practice),
-                          icon: const Icon(Icons.calculate_outlined, size: 18),
-                          label: Text(context.textFor('Очки', 'Points')),
+                          leading: DoodleIcon(
+                            Doodle.star,
+                            size: 18,
+                            color: colors.accentInk,
+                          ),
                         ),
-                        TextButton.icon(
+                        InkLink(
+                          context.textFor('Изменить', 'Edit'),
                           onPressed: pending
                               ? null
                               : () => _editPractice(practice),
-                          icon: const Icon(Icons.edit_outlined, size: 18),
-                          label: Text(context.textFor('Изменить', 'Edit')),
+                          leading: DoodleIcon(
+                            Doodle.pencil,
+                            size: 18,
+                            color: colors.accentInk,
+                          ),
                         ),
                         const Spacer(),
                         IconButton(
@@ -239,8 +247,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
                             'Удалить практику',
                             'Delete practice',
                           ),
-                          icon: const Icon(Icons.delete_outline_rounded),
-                          color: colors.error,
+                          icon: const DoodleIcon(Doodle.trash),
+                          color: colors.accentInk,
                           onPressed: pending
                               ? null
                               : () => _deletePractice(practice),
@@ -312,7 +320,7 @@ class TodayScreen extends StatelessWidget {
       children: [
         if (enabled.isEmpty)
           EmptyState(
-            icon: Icons.spa_outlined,
+            doodle: Doodle.lotus,
             title: context.textFor(
               'Выберите, что практикуете',
               'Choose what you practice',
@@ -323,7 +331,7 @@ class TodayScreen extends StatelessWidget {
             ),
             action: FilledButton.icon(
               onPressed: onCatalog,
-              icon: const Icon(Icons.checklist_rounded),
+              icon: const DoodleIcon(Doodle.checklist, size: 22),
               label: Text(
                 context.textFor('Выбрать практики', 'Choose practices'),
               ),
@@ -339,9 +347,14 @@ class TodayScreen extends StatelessWidget {
           SectionLabel(
             context.textFor('Практики', 'Practices'),
             padding: const EdgeInsets.fromLTRB(0, Space.xl, 0, Space.xs),
-            trailing: TextButton(
+            trailing: InkLink(
+              context.textFor('Изменить список', 'Edit list'),
               onPressed: onCatalog,
-              child: Text(context.textFor('Изменить список', 'Edit list')),
+              leading: DoodleIcon(
+                Doodle.pencil,
+                size: 18,
+                color: theme.colorScheme.accentInk,
+              ),
             ),
           ),
           for (final practice in enabled)
@@ -403,13 +416,16 @@ class _DaySummary extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final dark = colors.brightness == Brightness.dark;
+    // Manila writing paper on kraft, deep terracotta on the dark sheet.
+    final ink = dark ? colors.onPrimaryContainer : colors.onSurface;
     Widget stat(String value, String label) => Expanded(
       child: Column(
         children: [
           Text(
             value,
             style: theme.textTheme.titleLarge?.copyWith(
-              color: colors.onPrimaryContainer,
+              color: ink,
               fontWeight: FontWeight.w600,
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
@@ -419,23 +435,16 @@ class _DaySummary extends StatelessWidget {
             label,
             textAlign: TextAlign.center,
             style: theme.textTheme.labelMedium?.copyWith(
-              color: colors.onPrimaryContainer.withValues(alpha: 0.8),
+              color: ink.withValues(alpha: 0.8),
             ),
           ),
         ],
       ),
     );
-    Widget divider() => Container(
-      width: 1,
-      height: 32,
-      color: colors.onPrimaryContainer.withValues(alpha: 0.15),
-    );
-    return Container(
+    Widget divider() => SketchTick(color: ink.withValues(alpha: 0.3));
+    return PaperNote(
+      color: dark ? colors.primaryContainer : Kraft.manila,
       padding: const EdgeInsets.symmetric(vertical: Space.l),
-      decoration: BoxDecoration(
-        color: colors.primaryContainer,
-        borderRadius: BorderRadius.circular(cardRadius),
-      ),
       child: Row(
         children: [
           stat('$done/$total', context.textFor('отмечено', 'logged')),
@@ -519,7 +528,7 @@ class _PracticeRow extends StatelessWidget {
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: count == 0
                             ? colors.onSurfaceVariant
-                            : colors.primary,
+                            : colors.accentInk,
                       ),
                     ),
                   ],
@@ -531,8 +540,12 @@ class _PracticeRow extends StatelessWidget {
                   onPressed: onTimer,
                   icon: const Icon(Icons.play_arrow_rounded),
                 ),
-              IconButton.filledTonal(
+              IconButton.filled(
                 tooltip: context.textFor('Добавить выполнение', 'Log practice'),
+                style: IconButton.styleFrom(
+                  backgroundColor: colors.primary,
+                  foregroundColor: colors.onPrimary,
+                ),
                 onPressed: onNew,
                 icon: const Icon(Icons.add_rounded),
               ),
@@ -613,18 +626,37 @@ class _PracticeStatus extends StatelessWidget {
                 label: Text('$count'),
                 offset: const Offset(2, -4),
                 child: Container(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
+                  decoration: ShapeDecoration(
+                    // Olive for done, so it reads apart from the
+                    // terracotta "+" that adds another session.
                     color: logged
-                        ? colors.primary
+                        ? (colors.brightness == Brightness.dark
+                              ? const Color(0xFF6E7A3C)
+                              : Kraft.olive)
                         : colors.surfaceContainerHighest,
+                    // The same hand-traced ring as the practice stamps.
+                    shape: SketchBorder(
+                      side: inkLine(colors, width: 1.1),
+                      radius: 21,
+                      wobble: 1,
+                      seed: practice.id.hashCode % 50,
+                    ),
                   ),
                   alignment: Alignment.center,
-                  child: Icon(
-                    logged ? Icons.check_rounded : practiceIcon(practice),
-                    size: 20,
-                    color: logged ? colors.onPrimary : colors.onSurfaceVariant,
-                  ),
+                  child: logged
+                      ? DoodleIcon(
+                          Doodle.check,
+                          size: 24,
+                          color: const Color(0xFFFFF8EE),
+                        )
+                      : PracticeGlyph(
+                          practice,
+                          size: 24,
+                          // White ink on the dark sheet, brown on kraft.
+                          color: colors.brightness == Brightness.dark
+                              ? colors.onSecondaryContainer
+                              : colors.onSurfaceVariant,
+                        ),
                 ),
               ),
             ),
@@ -647,39 +679,61 @@ List<String> _entryDetails(BuildContext context, DiaryEntry entry) => [
     '${context.number(quantity)} ${entry.unitLabel ?? context.textFor('ед.', 'units')}',
 ];
 
-/// The rating of an entry as a compact pill: "8 / 9".
+/// The rating of an entry as a teacher's mark: the number written by hand
+/// and circled in olive pen, with a pencilled "/9" beside it.
 class RatingPill extends StatelessWidget {
   const RatingPill(this.rating, {super.key});
   final int rating;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = Theme.of(context).colorScheme;
     return Tooltip(
       message: context.textFor('Рейтинг', 'Rating'),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: Space.s, vertical: 4),
-        decoration: BoxDecoration(
-          color: theme.colorScheme.secondaryContainer,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          spacing: 2,
-          children: [
-            Icon(
-              Icons.star_rounded,
-              size: 14,
-              color: theme.colorScheme.onSecondaryContainer,
-            ),
-            Text(
-              '$rating / 9',
-              style: theme.textTheme.labelMedium?.copyWith(
-                color: theme.colorScheme.onSecondaryContainer,
-                fontFeatures: const [FontFeature.tabularFigures()],
+      child: Semantics(
+        label: context.textFor('Рейтинг $rating из 9', 'Rating $rating of 9'),
+        child: ExcludeSemantics(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              DecoratedBox(
+                decoration: ShapeDecoration(
+                  shape: SketchBorder(
+                    side: BorderSide(color: colors.secondary, width: 1.6),
+                    radius: 17,
+                    wobble: 1.4,
+                    seed: rating * 7 + 3,
+                  ),
+                ),
+                child: SizedBox.square(
+                  dimension: 34,
+                  child: Center(
+                    child: HandNumber(
+                      '$rating',
+                      size: 24,
+                      color: colors.secondary,
+                      scaled: false,
+                    ),
+                  ),
+                ),
               ),
-            ),
-          ],
+              Padding(
+                padding: const EdgeInsets.only(left: 2, bottom: 1),
+                child: Text(
+                  '/9',
+                  textScaler: TextScaler.noScaling,
+                  style: TextStyle(
+                    fontFamily: handFont,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 16,
+                    height: 1,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -830,7 +884,7 @@ class _PracticeEntriesScreenState extends State<PracticeEntriesScreen> {
               itemBuilder: (context, index) {
                 if (entries.isEmpty) {
                   return EmptyState(
-                    icon: Icons.history_rounded,
+                    doodle: Doodle.pencil,
                     title: context.textFor(
                       'Записей пока нет',
                       'No entries yet',
@@ -892,9 +946,9 @@ class _PracticeEntriesScreenState extends State<PracticeEntriesScreen> {
                                   onPressed: _deleting
                                       ? null
                                       : () => _delete(entry),
-                                  icon: Icon(
-                                    Icons.delete_outline_rounded,
-                                    color: theme.colorScheme.error,
+                                  icon: DoodleIcon(
+                                    Doodle.trash,
+                                    color: theme.colorScheme.accentInk,
                                   ),
                                 )
                               else
@@ -952,7 +1006,7 @@ class HistoryScreen extends StatelessWidget {
         padding: Space.page,
         children: [
           EmptyState(
-            icon: Icons.calendar_month_outlined,
+            doodle: Doodle.calendar,
             title: context.textFor('Записей пока нет', 'No entries yet'),
             detail: context.textFor(
               'Сохранённые выполнения появятся здесь.',
@@ -1000,9 +1054,14 @@ class HistoryScreen extends StatelessWidget {
                   leading: Container(
                     width: 44,
                     height: 44,
-                    decoration: BoxDecoration(
-                      color: colors.secondaryContainer,
-                      borderRadius: BorderRadius.circular(12),
+                    decoration: ShapeDecoration(
+                      color: colors.surfaceContainerHighest,
+                      shape: SketchBorder(
+                        side: inkLine(colors, width: 1),
+                        radius: 12,
+                        wobble: 1,
+                        seed: 7,
+                      ),
                     ),
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -1012,14 +1071,14 @@ class HistoryScreen extends StatelessWidget {
                           style: theme.textTheme.titleMedium?.copyWith(
                             height: 1.1,
                             fontWeight: FontWeight.w600,
-                            color: colors.onSecondaryContainer,
+                            color: colors.onSurface,
                           ),
                         ),
                         Text(
                           DateFormat.E(context.language).format(item.day),
                           style: theme.textTheme.labelSmall?.copyWith(
                             height: 1.1,
-                            color: colors.onSecondaryContainer,
+                            color: colors.onSurfaceVariant,
                           ),
                         ),
                       ],
@@ -1097,7 +1156,7 @@ class _HistoryDayScreenState extends State<_HistoryDayScreen> {
           children: [
             if (entries.isEmpty)
               EmptyState(
-                icon: Icons.event_busy_outlined,
+                doodle: Doodle.calendar,
                 title: context.textFor(
                   'Записей за этот день нет',
                   'No entries for this day',

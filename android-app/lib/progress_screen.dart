@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart' show NumberFormat;
 
 import 'diary.dart';
+import 'number_picker.dart';
 import 'ui.dart';
 
 /// The viewport only transforms dates. The points axis never follows gestures.
@@ -154,45 +155,23 @@ class _ProgressScreenState extends State<ProgressScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          InputDecorator(
-            decoration: InputDecoration(
-              labelText: context.textFor('Практика', 'Practice'),
-              contentPadding: const EdgeInsets.fromLTRB(
-                Space.l,
-                Space.s,
-                Space.m,
-                Space.s,
-              ),
-            ),
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<String>(
-                value: _selected,
-                isDense: true,
-                isExpanded: true,
-                items: [
-                  DropdownMenuItem(
-                    value: '',
-                    child: Text(
-                      context.textFor('Все практики', 'All practices'),
-                    ),
-                  ),
-                  for (final practice in available)
-                    DropdownMenuItem(
-                      value: practice.id,
-                      child: Text(
-                        practice.archived
-                            ? context.textFor(
-                                '${context.practiceTitle(practice)} (удалена)',
-                                '${context.practiceTitle(practice)} (deleted)',
-                              )
-                            : context.practiceTitle(practice),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                ],
-                onChanged: (value) => setState(() => _selected = value!),
-              ),
-            ),
+          ChoiceField<String>(
+            label: context.textFor('Практика', 'Practice'),
+            value: _selected,
+            options: [
+              ('', context.textFor('Все практики', 'All practices')),
+              for (final practice in available)
+                (
+                  practice.id,
+                  practice.archived
+                      ? context.textFor(
+                          '${context.practiceTitle(practice)} (удалена)',
+                          '${context.practiceTitle(practice)} (deleted)',
+                        )
+                      : context.practiceTitle(practice),
+                ),
+            ],
+            onChanged: (value) => setState(() => _selected = value),
           ),
           const SizedBox(height: Space.m),
           SegmentedButton<int>(
@@ -288,7 +267,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
                                   locale: context.language,
                                 ).format(n)
                               : context.number(n, decimals: 0),
-                          lineColor: theme.colorScheme.primary,
+                          lineColor: theme.colorScheme.accentInk,
                           gridColor: theme.colorScheme.outlineVariant,
                           textStyle: theme.textTheme.labelSmall!.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,

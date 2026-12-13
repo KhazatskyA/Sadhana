@@ -7,6 +7,9 @@ void main() {
   testWidgets(
     'backup uses the selected file and import requires confirmation',
     (tester) async {
+      tester.view.physicalSize = const Size(412, 892);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       const database = MethodChannel('dev.sadhana.diary/database');
       const timer = MethodChannel('dev.sadhana.diary/timer');
       const uri = 'content://test/diary.db';

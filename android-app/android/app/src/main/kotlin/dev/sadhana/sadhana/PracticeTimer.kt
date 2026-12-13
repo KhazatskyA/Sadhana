@@ -26,20 +26,35 @@ internal class PracticeTimer(
         return start
     }
 
-    fun session(): Map<String, Any>? {
+    fun session(): Map<String, Any?>? {
         if (startedAt() == null) return null
         return mapOf(
             "practiceId" to requireNotNull(state.getString("practiceId", null)),
-            "elapsed" to elapsed()
+            "elapsed" to elapsed(),
+            "wakeSeconds" to wakeSeconds()
         )
     }
 
-    fun start(practiceId: String, startedAt: Long) {
+    fun start(practiceId: String, startedAt: Long, wakeSeconds: Long? = null) {
         check(session() == null)
         check(state.edit()
             .putString("practiceId", practiceId)
             .putLong("startedAt", startedAt)
             .putInt("boot", bootCount())
+            .apply { if (wakeSeconds != null) putLong(WAKE, wakeSeconds) }
+            .commit())
+    }
+
+    /**
+     * Seconds from the start at which the wake-up alarm rings, if it is set:
+     * the end of the countdown on the dial.
+     */
+    fun wakeSeconds(): Long? = state.getLong(WAKE, 0L).takeIf { it > 0 }
+
+    fun setWakeSeconds(seconds: Long?) {
+        check(state.contains("startedAt")) { "No running timer" }
+        check(state.edit()
+            .apply { if (seconds == null) remove(WAKE) else putLong(WAKE, seconds) }
             .commit())
     }
 
@@ -52,5 +67,9 @@ internal class PracticeTimer(
 
     fun clear() {
         check(state.edit().clear().commit())
+    }
+
+    private companion object {
+        const val WAKE = "wakeSeconds"
     }
 }

@@ -7,10 +7,11 @@ import 'ui.dart';
 
 typedef _Sound = ({String id, String ru, String en});
 
+// The ids are those the app always had, so saved choices keep working.
 const practiceFinishSounds = <_Sound>[
   (id: 'gong', ru: 'Мягкий гонг', en: 'Soft gong'),
   (id: 'singing_bowl', ru: 'Поющая чаша', en: 'Singing bowl'),
-  (id: 'bell', ru: 'Колокольчик', en: 'Bell'),
+  (id: 'bell', ru: 'Тингша', en: 'Tingsha'),
   (id: 'bamboo', ru: 'Бамбуковые трубочки', en: 'Bamboo chimes'),
   (id: 'kalimba', ru: 'Калимба', en: 'Kalimba'),
 ];
@@ -18,9 +19,9 @@ const practiceFinishSounds = <_Sound>[
 const _tickSounds = <_Sound>[
   (id: 'soft_bell', ru: 'Тихий колокольчик', en: 'Quiet bell'),
   (id: 'marimba', ru: 'Мягкая маримба', en: 'Soft marimba'),
-  (id: 'rustle', ru: 'Мягкий шорох', en: 'Soft rustle'),
+  (id: 'rustle', ru: 'Шорох бумаги', en: 'Paper rustle'),
   (id: 'wood', ru: 'Деревянный стук', en: 'Wood tap'),
-  (id: 'glass', ru: 'Стеклянный звон', en: 'Glass chime'),
+  (id: 'glass', ru: 'Капля', en: 'Water drop'),
 ];
 
 class SoundSettingsScreen extends StatefulWidget {
@@ -37,6 +38,10 @@ class _SoundSettingsScreenState extends State<SoundSettingsScreen> {
   bool _saving = false;
   bool _previewStarted = false;
 
+  /// Whether taps and actions make their sounds; null until known, or if
+  /// it cannot be read.
+  bool? _interfaceSounds;
+
   Future<Map<String, String>?> _load() =>
       _channel.invokeMapMethod<String, String>('selections');
 
@@ -44,6 +49,22 @@ class _SoundSettingsScreenState extends State<SoundSettingsScreen> {
   void initState() {
     super.initState();
     _lifecycle = AppLifecycleListener(onPause: _stopPreview);
+    UiSounds.enabled().then((on) {
+      if (mounted) setState(() => _interfaceSounds = on);
+    }, onError: (Object _) {});
+  }
+
+  Future<void> _setInterfaceSounds(bool on) async {
+    final before = _interfaceSounds;
+    setState(() => _interfaceSounds = on);
+    try {
+      await UiSounds.setEnabled(on);
+      if (on) UiSounds.play(UiSound.check);
+    } on PlatformException catch (error) {
+      if (!mounted) return;
+      setState(() => _interfaceSounds = before);
+      showStorageError(context, error);
+    }
   }
 
   @override
@@ -100,76 +121,79 @@ class _SoundSettingsScreenState extends State<SoundSettingsScreen> {
     );
   }
 
+  // Picking and previewing a sound make no click over the sound itself.
   Widget _section({
     required String title,
     required String detail,
     required String kind,
     required List<_Sound> sounds,
     required Map<String, String> selections,
-  }) => Sheet(
-    padding: const EdgeInsets.symmetric(vertical: 8),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            Space.l,
-            Space.s,
-            Space.l,
-            Space.xs,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(title, style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: Space.xs),
-              Text(
-                detail,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-        ),
-        RadioGroup<String>(
-          groupValue: selections[kind],
-          onChanged: (id) {
-            if (id != null) unawaited(_select(id, kind, selections));
-          },
-          child: Column(
-            children: [
-              for (final sound in sounds)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: RadioListTile<String>(
-                          value: sound.id,
-                          enabled: !_saving,
-                          dense: true,
-                          controlAffinity: ListTileControlAffinity.leading,
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(context.textFor(sound.ru, sound.en)),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: context.textFor(
-                          'Прослушать «${sound.ru}»',
-                          'Preview ${sound.en}',
-                        ),
-                        onPressed: () => _preview(sound.id),
-                        color: Theme.of(context).colorScheme.primary,
-                        icon: const Icon(Icons.play_circle_outline_rounded),
-                      ),
-                    ],
+  }) => QuietTaps(
+    child: Sheet(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Space.l,
+              Space.s,
+              Space.l,
+              Space.xs,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: Theme.of(context).textTheme.titleMedium),
+                const SizedBox(height: Space.xs),
+                Text(
+                  detail,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 ),
-            ],
+              ],
+            ),
           ),
-        ),
-      ],
+          RadioGroup<String>(
+            groupValue: selections[kind],
+            onChanged: (id) {
+              if (id != null) unawaited(_select(id, kind, selections));
+            },
+            child: Column(
+              children: [
+                for (final sound in sounds)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: RadioListTile<String>(
+                            value: sound.id,
+                            enabled: !_saving,
+                            dense: true,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(context.textFor(sound.ru, sound.en)),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: context.textFor(
+                            'Прослушать «${sound.ru}»',
+                            'Preview ${sound.en}',
+                          ),
+                          onPressed: () => _preview(sound.id),
+                          color: Theme.of(context).colorScheme.accentInk,
+                          icon: const Icon(Icons.play_circle_outline_rounded),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
     ),
   );
 
@@ -194,9 +218,36 @@ class _SoundSettingsScreenState extends State<SoundSettingsScreen> {
               onRetry: () => setState(() => _selections = _load()),
             );
           }
+          final interfaceSounds = _interfaceSounds;
           return ListView(
             padding: Space.page,
             children: [
+              if (interfaceSounds != null) ...[
+                Sheet(
+                  padding: const EdgeInsets.symmetric(vertical: Space.xs),
+                  child: SwitchListTile(
+                    secondary: DoodleIcon(
+                      Doodle.pencil,
+                      size: 26,
+                      color: Theme.of(context).colorScheme.accentInk,
+                    ),
+                    title: Text(
+                      context.textFor('Звуки интерфейса', 'Interface sounds'),
+                    ),
+                    subtitle: Text(
+                      context.textFor(
+                        'Нажатия, отметки, сохранение и удаление. '
+                            'Звуки таймера ниже не выключаются.',
+                        'Taps, check marks, saving and deleting. '
+                            'Timer sounds below stay on.',
+                      ),
+                    ),
+                    value: interfaceSounds,
+                    onChanged: _setInterfaceSounds,
+                  ),
+                ),
+                const SizedBox(height: Space.m),
+              ],
               _section(
                 title: context.textFor(
                   'Звук окончания практики',

@@ -25,6 +25,8 @@ class MainActivity : FlutterActivity() {
     private var timerChannel: MethodChannel? = null
     private var alarmChannel: MethodChannel? = null
     private var soundChannel: MethodChannel? = null
+    private var uiSoundChannel: MethodChannel? = null
+    private var uiSounds: UiSounds? = null
     private var documentPickerResult: MethodChannel.Result? = null
     private var notificationPermissionResult: MethodChannel.Result? = null
     private var openTodayPending = false
@@ -80,6 +82,16 @@ class MainActivity : FlutterActivity() {
                                 val language = requireNotNull(call.argument<String>("language"))
                                 require(language == "ru" || language == "en")
                                 database.setSetting("language", language)
+                            }
+                            "setTheme" -> {
+                                val theme = requireNotNull(call.argument<String>("theme"))
+                                require(theme == "system" || theme == "light" || theme == "dark")
+                                database.setSetting("theme", theme)
+                            }
+                            "setTimerFocus" -> {
+                                val focus = requireNotNull(call.argument<String>("focus"))
+                                require(focus == "minutes" || focus == "seconds")
+                                database.setSetting("timer_focus", focus)
                             }
                             "setTimerSettings" -> database.setTimerSettings(
                                 requireNotNull(call.argument<String>("id")),
@@ -147,12 +159,21 @@ class MainActivity : FlutterActivity() {
                     when (call.method) {
                         "start" -> {
                             val interval = call.argument<Number>("intervalSeconds")?.toLong()
-                            val wakeMinutes = call.argument<Int>("wakeMinutes")
-                            if (wakeMinutes != null && !WakeAlarm.canSchedule(this)) {
+                            val wakeSeconds = call.argument<Number>("wakeSeconds")?.toLong()
+                            if (wakeSeconds != null && !WakeAlarm.canSchedule(this)) {
                                 result.error("alarm_permission", null, null)
                                 return@setMethodCallHandler
                             }
-                            startTimer(requireNotNull(call.argument<String>("practiceId")), interval, wakeMinutes, call.argument<Boolean>("russian") == true)
+                            startTimer(requireNotNull(call.argument<String>("practiceId")), interval, wakeSeconds, call.argument<Boolean>("russian") == true)
+                            result.success(null)
+                        }
+                        "setWake" -> {
+                            val seconds = call.argument<Number>("seconds")?.toLong()
+                            if (seconds != null && !WakeAlarm.canSchedule(this)) {
+                                result.error("alarm_permission", null, null)
+                                return@setMethodCallHandler
+                            }
+                            moveWakeAlarm(seconds)
                             result.success(null)
                         }
                         "session" -> result.success(practiceTimer.session())
@@ -195,6 +216,32 @@ class MainActivity : FlutterActivity() {
                     }
                 } catch (exception: RuntimeException) {
                     result.error("timer_sound", exception.message, null)
+                }
+            }
+        }
+        val interfaceSounds = UiSounds(applicationContext).also { uiSounds = it }
+        // Our own tap sound replaces Android's click; with ours off, the
+        // system setting decides again.
+        window.decorView.isSoundEffectsEnabled = !interfaceSounds.enabled
+        uiSoundChannel = MethodChannel(messenger, "dev.sadhana.diary/ui_sounds").also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                try {
+                    when (call.method) {
+                        "play" -> {
+                            interfaceSounds.play(requireNotNull(call.argument<String>("id")))
+                            result.success(null)
+                        }
+                        "enabled" -> result.success(interfaceSounds.enabled)
+                        "setEnabled" -> {
+                            val enabled = requireNotNull(call.argument<Boolean>("enabled"))
+                            interfaceSounds.enabled = enabled
+                            window.decorView.isSoundEffectsEnabled = !enabled
+                            result.success(null)
+                        }
+                        else -> result.notImplemented()
+                    }
+                } catch (exception: RuntimeException) {
+                    result.error("ui_sound", exception.message, null)
                 }
             }
         }
@@ -360,16 +407,16 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun startTimer(practiceId: String, interval: Long?, wakeMinutes: Int?, russian: Boolean) {
+    private fun startTimer(practiceId: String, interval: Long?, wakeSeconds: Long?, russian: Boolean) {
         check(practiceTimer.session() == null)
         val startedAt = SystemClock.elapsedRealtime()
         require(interval == null || interval in 1..IntervalTickWave.MAX_INTERVAL_SECONDS)
-        require(wakeMinutes == null || wakeMinutes > 0)
+        require(wakeSeconds == null || wakeSeconds > 0)
         val hasAudio = practiceAudio.paths(practiceId).isNotEmpty()
         WakeAlarm.cancel(this)
         try {
-            practiceTimer.start(practiceId, startedAt)
-            if (wakeMinutes != null) WakeAlarm.schedule(this, startedAt + wakeMinutes * 60_000L)
+            practiceTimer.start(practiceId, startedAt, wakeSeconds)
+            if (wakeSeconds != null) WakeAlarm.schedule(this, startedAt + wakeSeconds * 1_000L)
             if (interval != null || hasAudio) {
                 val intent = IntervalTimerService.intent(this, startedAt, interval, russian, practiceId)
                 checkNotNull(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -382,6 +429,18 @@ class MainActivity : FlutterActivity() {
             stopTimer()
             throw exception
         }
+    }
+
+    /**
+     * Moves (or sets, or clears) the wake-up alarm of the running session:
+     * the countdown on the dial now ends [seconds] after the start.
+     */
+    private fun moveWakeAlarm(seconds: Long?) {
+        val startedAt = checkNotNull(practiceTimer.startedAt()) { "No running timer" }
+        require(seconds == null || seconds > practiceTimer.elapsed())
+        WakeAlarm.cancel(this)
+        if (seconds != null) WakeAlarm.schedule(this, startedAt + seconds * 1_000L)
+        practiceTimer.setWakeSeconds(seconds)
     }
 
     private fun stopTimer() {
@@ -399,6 +458,9 @@ class MainActivity : FlutterActivity() {
         timerChannel?.setMethodCallHandler(null)
         alarmChannel?.setMethodCallHandler(null)
         soundChannel?.setMethodCallHandler(null)
+        uiSoundChannel?.setMethodCallHandler(null)
+        uiSounds?.release()
+        uiSounds = null
         soundPlayback.close()
         super.cleanUpFlutterEngine(flutterEngine)
     }

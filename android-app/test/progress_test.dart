@@ -266,7 +266,7 @@ void main() {
       await tester.tap(find.text('7 дней'));
       await tester.pump();
       expect(painter().span, 7);
-      await tester.tap(find.byType(DropdownButton<String>));
+      await tester.tap(find.text('Все практики'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Второй урок').last);
       await tester.pumpAndSettle();

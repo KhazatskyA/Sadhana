@@ -197,7 +197,7 @@ void main() {
     await tap(find.widgetWithText(OutlinedButton, '9'));
     await tap(find.widgetWithText(FilledButton, 'Save'));
     expect(saved['rating'], 9);
-    expect(find.text('9 / 9'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('Rating 9 of 9')), findsOneWidget);
 
     await tap(find.byType(BackButton));
     await tap(find.byTooltip('Go to yesterday'));
@@ -249,7 +249,7 @@ void main() {
     await tap(deleteToday);
     await tap(find.widgetWithText(FilledButton, 'Удалить'));
     expect(rows.map((row) => row['id']), [2, 3, 4, 5]);
-    expect(find.text('9 / 9'), findsNothing);
+    expect(find.bySemanticsLabel(RegExp('Рейтинг 9 из 9')), findsNothing);
     expect(find.text('Past entry'), findsOneWidget);
     await tap(find.byType(BackButton));
     expect(find.widgetWithText(ListTile, 'Гуру сакаш'), findsNothing);
@@ -384,7 +384,8 @@ void main() {
       await tester.tap(find.widgetWithText(SwitchListTile, alarm));
       await tester.pumpAndSettle();
 
-      expect(find.text('00:00'), findsOneWidget);
+      // With the alarm on the dial counts down from it.
+      expect(find.text('10:00'), findsOneWidget);
       expect(numberField(interval).hitTestable(), findsOneWidget);
       expect(numberField(delay).hitTestable(), findsOneWidget);
       expect(find.text(start).hitTestable(), findsOneWidget);
@@ -704,7 +705,7 @@ void main() {
           {
             'practiceId': practiceId,
             'intervalSeconds': useTicks ? 5 : null,
-            'wakeMinutes': 7,
+            'wakeSeconds': 7 * 60,
             'russian': false,
           },
         );
@@ -719,9 +720,11 @@ void main() {
             'intervalSeconds': 5,
             'wakeEnabled': true,
             'wakeMinutes': 7,
+            'wakeSeconds': 0,
           },
         });
-        expect(find.text('00:00'), findsOneWidget);
+        // The dial counts down from the seven minutes set.
+        expect(find.text('07:00'), findsOneWidget);
 
         tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
         elapsed = 31;
@@ -732,13 +735,13 @@ void main() {
           AppLifecycleState.resumed,
         );
         await tester.pump();
-        expect(find.text('00:31'), findsOneWidget);
+        expect(find.text('06:29'), findsOneWidget);
         elapsed = 59;
         await tester.pump(const Duration(milliseconds: 250));
-        expect(find.text('00:59'), findsOneWidget);
+        expect(find.text('06:01'), findsOneWidget);
         elapsed = 60;
         await tester.pump(const Duration(milliseconds: 250));
-        expect(find.text('01:00'), findsOneWidget);
+        expect(find.text('06:00'), findsOneWidget);
 
         elapsed = 90;
         await tap(find.text(useTicks ? 'Stop' : 'Cancel'));

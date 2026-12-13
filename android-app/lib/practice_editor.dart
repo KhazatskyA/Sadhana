@@ -114,7 +114,7 @@ class _PracticeEditorState extends State<PracticeEditor> {
               IconButton(
                 tooltip: context.textFor('Удалить практику', 'Delete practice'),
                 onPressed: _saving ? null : _delete,
-                icon: Icon(Icons.delete_outline_rounded, color: colors.error),
+                icon: DoodleIcon(Doodle.trash, color: colors.error),
               ),
             const SizedBox(width: Space.xs),
           ],
