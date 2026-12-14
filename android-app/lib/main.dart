@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'backup_screen.dart';
+import 'composite_practice.dart';
 import 'diary.dart';
 import 'diary_editor.dart';
 import 'diary_screens.dart';
@@ -117,6 +118,7 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
   late final Timer _dateCheck;
   int _alarmOpens = 0;
   bool _timerMayBeDetached = false;
+  bool _compositeOpen = false;
 
   @override
   void initState() {
@@ -141,6 +143,7 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
       'consumeOpenToday',
     );
     if (!mounted || openToday != true) return false;
+    if (_compositeOpen) return true;
     _alarmOpens++;
     _timerMayBeDetached = true;
     Navigator.of(context).popUntil((route) => route.isFirst);
@@ -165,7 +168,13 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
       final practice = session == null
           ? selected
           : _catalog[session['practiceId']];
-      if (practice != null) {
+      if (practice != null && practice.isComposite) {
+        await _openComposite(
+          practice,
+          manual: false,
+          initialElapsed: session?['elapsed'] as int?,
+        );
+      } else if (practice != null) {
         await _startTimer(
           practice,
           resuming: session != null,
@@ -266,8 +275,9 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
             final saved = await widget.store.savePractice(changes);
             if (mounted) {
               setState(() {
-                if (_catalog[saved.id]?.archived != saved.archived &&
-                    changes.id.isNotEmpty) {
+                if (saved.isComposite ||
+                    (_catalog[saved.id]?.archived != saved.archived &&
+                        changes.id.isNotEmpty)) {
                   _progress = widget.store.progress(_day);
                 }
                 _catalog[saved.id] = saved;
@@ -313,7 +323,55 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
     context,
   ).push<void>(MaterialPageRoute(builder: (_) => const SoundSettingsScreen()));
 
+  Future<void> _openComposite(
+    Practice practice, {
+    required bool manual,
+    DateTime? day,
+    int? initialElapsed,
+  }) async {
+    if (_compositeOpen) return;
+    if (practice.steps.any(
+      (step) => _catalog[step.practiceId]?.canBeStep != true,
+    )) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            context.textFor(
+              'Проверьте этапы составной практики в каталоге.',
+              'Check the steps of this practice in the catalog.',
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    _compositeOpen = true;
+    try {
+      final saved = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => CompositeScreen(
+            practice: practice,
+            catalog: _catalog,
+            store: widget.store,
+            manual: manual,
+            day: day,
+            initialElapsed: initialElapsed,
+            settingsFor: (member) =>
+                _timerSettings[member.id] ??
+                widget.preferences.defaultTimerSettings(member),
+          ),
+        ),
+      );
+      if (mounted && saved == true) _refresh();
+    } finally {
+      _compositeOpen = false;
+    }
+  }
+
   Future<void> _newEntry(Practice practice, {DateTime? day}) async {
+    if (practice.isComposite) {
+      return _openComposite(practice, manual: true, day: day);
+    }
     if (await editEntry(context, widget.store, practice, newEntryDay: day) &&
         mounted) {
       _refresh();
@@ -370,6 +428,7 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
       Navigator.of(context).push<void>(
         MaterialPageRoute(
           builder: (_) => PracticeEntriesScreen(
+            catalog: _catalog,
             store: widget.store,
             practice: practice,
             onChange: _refresh,

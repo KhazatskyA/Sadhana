@@ -92,11 +92,11 @@ class DiaryBackupTest : InstrumentationTestCase() {
                 assertEquals(mapOf(
                     practiceId to mapOf(
                         "ticksEnabled" to true, "intervalSeconds" to 6L,
-                        "wakeEnabled" to false, "wakeMinutes" to 20
+                        "wakeEnabled" to false, "wakeMinutes" to 20, "wakeSeconds" to 0
                     ),
                     "lesson_4" to mapOf(
                         "ticksEnabled" to false, "intervalSeconds" to 10L,
-                        "wakeEnabled" to true, "wakeMinutes" to 3
+                        "wakeEnabled" to true, "wakeMinutes" to 3, "wakeSeconds" to 0
                     )
                 ), target.preferences()["timerSettings"])
                 assertEquals(source.days(), target.days())
@@ -105,6 +105,49 @@ class DiaryBackupTest : InstrumentationTestCase() {
                 assertEquals("reps", entry["unit_label"])
                 assertEquals(source.practiceEntries(practiceId), target.practiceEntries(practiceId))
                 assertTrue(target.practiceEntries("kirtan").isEmpty())
+            }
+        }
+    }
+
+    fun testCompositeSavesInOrderRollsBackOnFailureAndSurvivesRestore() {
+        val context = instrumentation.targetContext
+        val ids = listOf("kirtan", "asanas", "kirtan")
+        val steps = ids.map { mapOf("practiceId" to it, "seconds" to 60) }
+        DiaryDatabase(context, sourceName).use { source ->
+            val parent = source.savePractice(MethodCall("savePractice", mapOf(
+                "ru" to "Утро", "en" to "Morning", "timed" to true,
+                "supportsTicks" to false, "ticksByDefault" to false,
+                "source" to "completion", "coefficient" to 0.0, "archived" to false,
+                "steps" to steps
+            )))
+            val id = parent["id"] as String
+            assertEquals(steps, parent["steps"])
+            val rows = ids.mapIndexed { index, child ->
+                mapOf("practice_id" to child, "rating" to 1 + index * 2,
+                    "measured" to true, "duration_seconds" to 60 * (index + 1))
+            }
+            fun save(items: List<Map<String, Any>>) = source.saveComposite(MethodCall(
+                "saveComposite", mapOf("practiceId" to id, "entries" to items)
+            ))
+            try {
+                save(rows.mapIndexed { index, row -> if (index == 0) row + ("rating" to 2) else row })
+                fail("Invalid rating should roll back the entire set")
+            } catch (_: IllegalArgumentException) {
+                assertTrue(source.days().isEmpty())
+            }
+            save(rows)
+            val entries = source.practiceEntries(id)
+            assertEquals(ids, entries.map { it["practice_id"] })
+            assertEquals(listOf(1, 3, 5), entries.map { it["rating"] })
+            assertEquals(listOf(60L, 120L, 180L), entries.map { it["duration_seconds"] })
+            assertEquals(1, entries.map { it["run_id"] }.distinct().size)
+            assertEquals(2, source.practiceEntries("kirtan").size)
+            assertEquals(3L, source.days().single()["count"])
+            DiaryBackup(source).exportTo { backupFile.outputStream() }
+            DiaryDatabase(context, databaseName).use { target ->
+                assertEquals(3, DiaryBackup(target).importFrom(backupFile)["restored"])
+                assertEquals(source.preferences(), target.preferences())
+                assertEquals(entries, target.practiceEntries(id))
             }
         }
     }
@@ -127,7 +170,7 @@ class DiaryBackupTest : InstrumentationTestCase() {
             old.version = 1
         }
         DiaryDatabase(context, databaseName).use { database ->
-            assertEquals(2, database.readableDatabase.version)
+            assertEquals(3, database.readableDatabase.version)
             assertEquals(listOf("running"), database.preferences()["active"])
             val entry = database.practiceEntries("running").single()
             assertEquals(2.5, entry["distance_km"])

@@ -3,6 +3,21 @@ import 'package:flutter/services.dart';
 
 import 'ui_sounds.dart';
 
+/// The order in the list defines the step number, even for repeated practices.
+class PracticeStep {
+  const PracticeStep(this.practiceId, this.seconds);
+
+  final String practiceId;
+  final int seconds;
+
+  static List<PracticeStep> fromList(Object? items) => [
+    for (final item in (items as List? ?? const []).cast<Map>())
+      PracticeStep(item['practiceId'] as String, item['seconds'] as int),
+  ];
+
+  Map<String, Object> toMap() => {'practiceId': practiceId, 'seconds': seconds};
+}
+
 class Practice {
   const Practice(
     this.id,
@@ -17,6 +32,7 @@ class Practice {
     ),
     this.unitLabel,
     this.archived = false,
+    this.steps = const [],
   });
 
   const Practice.timed(
@@ -48,6 +64,7 @@ class Practice {
     defaultFormula: PointsFormula.from(row),
     unitLabel: row['unitLabel'] as String?,
     archived: row['archived'] as bool,
+    steps: PracticeStep.fromList(row['steps']),
   );
 
   final String id;
@@ -59,6 +76,11 @@ class Practice {
   final PointsFormula defaultFormula;
   final String? unitLabel;
   final bool archived;
+  final List<PracticeStep> steps;
+
+  bool get isComposite => steps.isNotEmpty;
+  bool get canBeStep => timed && !archived && !isComposite;
+  int get totalSeconds => steps.fold(0, (total, step) => total + step.seconds);
 
   String title(bool russian) => russian ? ru : en;
   PointsSource get metric => defaultFormula.source;
@@ -74,6 +96,7 @@ class Practice {
     defaultFormula: defaultFormula,
     unitLabel: unitLabel,
     archived: true,
+    steps: steps,
   );
 }
 
@@ -113,7 +136,11 @@ Map<String, int> dailyPoints(
   final byId = catalog ?? practicesById;
   final totals = <String, int>{};
   for (final entry in entries) {
-    if (practiceId != null && entry.practiceId != practiceId) continue;
+    if (practiceId != null &&
+        entry.practiceId != practiceId &&
+        entry.compositeId != practiceId) {
+      continue;
+    }
     final practice = byId[entry.practiceId];
     if (practice == null) continue;
     final points = (formulas[practice.id] ?? practice.defaultFormula).points(
@@ -189,6 +216,8 @@ class DiaryEntry {
   DiaryEntry(Map<Object?, Object?> row)
     : id = row['id'] as int,
       practiceId = row['practice_id'] as String,
+      compositeId = row['composite_id'] as String?,
+      runId = row['run_id'] as String?,
       day = row['day'] as String,
       savedAt = DateTime.fromMillisecondsSinceEpoch(
         row['saved_at'] as int,
@@ -207,6 +236,8 @@ class DiaryEntry {
 
   final int id;
   final String practiceId;
+  final String? compositeId;
+  final String? runId;
   final String day;
   final DateTime savedAt;
   final int rating;
@@ -369,6 +400,8 @@ class DiaryStore {
       'coefficient': practice.defaultFormula.coefficient,
       'unitLabel': practice.unitLabel,
       'archived': practice.archived,
+      if (practice.isComposite)
+        'steps': practice.steps.map((step) => step.toMap()).toList(),
     }))!;
     UiSounds.play(UiSound.save);
     return Practice.from(row);
@@ -475,6 +508,17 @@ class DiaryStore {
     UiSounds.play(UiSound.check);
   }
 
+  Future<void> saveComposite(
+    String practiceId,
+    List<Map<String, Object?>> entries,
+  ) async {
+    await _database.invokeMethod('saveComposite', {
+      'practiceId': practiceId,
+      'entries': entries,
+    });
+    UiSounds.play(UiSound.check);
+  }
+
   Future<void> delete(DiaryEntry entry) async {
     await _database.invokeMethod('delete', {'id': entry.id});
     UiSounds.play(UiSound.delete);
@@ -485,7 +529,9 @@ class DiaryStore {
     required int? intervalSeconds,
     required int? wakeSeconds,
     required bool russian,
+    List<Map<String, Object?>>? steps,
   }) => _timer.invokeMethod('start', {
+    'steps': ?steps,
     'practiceId': practiceId,
     'intervalSeconds': intervalSeconds,
     'wakeSeconds': wakeSeconds,

@@ -194,15 +194,10 @@ void main() {
             ),
           ),
         );
-        final buttons = find.byType(OutlinedButton);
-        expect(buttons, findsNWidgets(10));
-        expect(
-          buttons
-              .evaluate()
-              .map((e) => tester.getCenter(find.byWidget(e.widget)).dy)
-              .toSet(),
-          hasLength(1),
-        );
+        expect(find.byType(OutlinedButton), findsNWidgets(5));
+        for (final label in ['Terrible', 'Bad', 'Okay', 'Good', 'Excellent']) {
+          expect(find.widgetWithText(OutlinedButton, label), findsOneWidget);
+        }
         if (distance) {
           await pickNumber(tester, 'Distance', {'whole-1': 3});
         } else {

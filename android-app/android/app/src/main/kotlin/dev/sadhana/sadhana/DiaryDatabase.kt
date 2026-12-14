@@ -11,13 +11,14 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
 internal class PastDayException : IllegalStateException()
 
 internal class DiaryDatabase(context: Context, databaseName: String = "diary.db") :
-    SQLiteOpenHelper(context, databaseName, null, 2) {
+    SQLiteOpenHelper(context, databaseName, null, 3) {
 
     companion object {
         private const val EDITABLE_ENTRY = "id = ? AND day IN (?, ?)"
@@ -46,6 +47,8 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
                 comment TEXT,
                 quantity INTEGER CHECK (quantity >= 0),
                 unit_label TEXT,
+                composite_id TEXT,
+                run_id TEXT,
                 CHECK (measured = 0 OR duration_seconds IS NOT NULL)
             )
             """.trimIndent()
@@ -54,9 +57,14 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion == 1 && newVersion == 2)
-        db.execSQL("ALTER TABLE entries ADD COLUMN quantity INTEGER CHECK (quantity >= 0)")
-        db.execSQL("ALTER TABLE entries ADD COLUMN unit_label TEXT")
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE entries ADD COLUMN quantity INTEGER CHECK (quantity >= 0)")
+            db.execSQL("ALTER TABLE entries ADD COLUMN unit_label TEXT")
+        }
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE entries ADD COLUMN composite_id TEXT")
+            db.execSQL("ALTER TABLE entries ADD COLUMN run_id TEXT")
+        }
     }
 
     fun preferences(): Map<String, Any?> {
@@ -164,12 +172,16 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
             val day = key.removePrefix(REGULARITY_SCHEDULE_PREFIX)
             readRegularitySchedule(day, value)?.let { day to it }
         }.toMap()
-        val archived = practiceOverrides().associate { it["id"] to it["archived"] }
+        val overrides = practiceOverrides().associateBy { it["id"] }
         val weekdays = buildMap<String, Int> {
             for (alarm in practiceAlarms().filter { it.enabled }) {
                 for ((id) in alarm.practices) {
-                    if (archived[id] == true || id.startsWith("custom_") && id !in archived) continue
-                    put(id, (get(id) ?: 0) or alarm.weekdays)
+                    val practice = overrides[id]
+                    if (practice?.get("archived") == true || id.startsWith("custom_") && practice == null) continue
+                    // A reminder for a set schedules its members, which earn the points.
+                    for (member in practice?.memberIds().orEmpty().ifEmpty { listOf(id) }) {
+                        put(member, (get(member) ?: 0) or alarm.weekdays)
+                    }
                 }
             }
         }
@@ -200,7 +212,9 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
     fun savePractice(call: MethodCall): Map<String, Any?> {
         val existingId = call.argument<String>("id")
         val id = existingId ?: "custom_${UUID.randomUUID()}"
+        val steps = call.argument<List<Map<String, Any>>>("steps")?.takeIf { it.isNotEmpty() }
         val value = JSONObject()
+            .put("steps", steps?.let { JSONArray(it.map { step -> JSONObject(step) }) })
             .put("ru", call.argument<String>("ru")?.trim())
             .put("en", call.argument<String>("en")?.trim())
             .put("timed", call.argument<Boolean>("timed"))
@@ -215,6 +229,17 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
         val db = writableDatabase
         db.beginTransaction()
         try {
+            val catalog = practiceOverrides().associateBy { it["id"] }
+            if (practice["archived"] == true || practice["timed"] != true || steps != null) {
+                require(catalog.values.none { it["archived"] != true && id in it.memberIds() })
+            }
+            if (practice["archived"] != true) {
+                for (member in practice.memberIds()) {
+                    val child = catalog[member]
+                    require(if (child == null) !member.startsWith("custom_")
+                        else child["archived"] != true && child["timed"] == true && child.memberIds().isEmpty())
+                }
+            }
             setSetting("practice:$id", value)
             if (practice["archived"] == true) setActive(id, false)
             else if (existingId == null) setActive(id, true)
@@ -246,13 +271,14 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
     )
 
     fun practiceEntries(id: String): List<Map<String, Any?>> =
-        queryEntries("practice_id = ?", arrayOf(id))
+        queryEntries("practice_id = ? OR composite_id = ?", arrayOf(id, id))
 
     private fun queryEntries(filter: String, args: Array<String>): List<Map<String, Any?>> =
         readableDatabase.query(
             "entries",
             arrayOf("id", "practice_id", "day", "saved_at", "offset_minutes", "rating",
-                "duration_seconds", "measured", "distance_km", "comment", "quantity", "unit_label"),
+                "duration_seconds", "measured", "distance_km", "comment", "quantity", "unit_label",
+                "composite_id", "run_id"),
             filter, args, null, null, "day DESC, saved_at DESC, id DESC"
         ).use { cursor ->
             buildList {
@@ -269,13 +295,43 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
                         "distance_km" to if (cursor.isNull(8)) null else cursor.getDouble(8),
                         "comment" to cursor.getString(9),
                         "quantity" to if (cursor.isNull(10)) null else cursor.getLong(10),
-                        "unit_label" to cursor.getString(11)
+                        "unit_label" to cursor.getString(11),
+                        "composite_id" to cursor.getString(12),
+                        "run_id" to cursor.getString(13)
                     ))
                 }
             }
         }
 
-    fun save(call: MethodCall) {
+    fun saveComposite(call: MethodCall) {
+        val parent = requireNotNull(call.argument<String>("practiceId"))
+        val entries = requireNotNull(call.argument<List<Map<String, Any?>>>("entries"))
+        val run = UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        val zone = TimeZone.getDefault()
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val members = requireNotNull(readPractice(parent, requireNotNull(setting("practice:$parent")))).memberIds()
+            require(entries.isNotEmpty() && entries.size <= members.size)
+            // Entries sort by descending timestamp and id. Keep steps in plan order.
+            for (index in entries.indices.reversed()) {
+                val entry = MethodCall("save", entries[index])
+                require(entry.argument<Number>("id") == null)
+                require(entry.argument<String>("practice_id") == members[index])
+                require(entry.argument<Int>("rating") in setOf(1, 3, 5, 7, 9))
+                val duration = requireNotNull(entry.argument<Number>("duration_seconds")).toLong()
+                require(duration >= 0 && duration % 60L == 0L)
+                save(entry, now, zone, parent, run)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun save(call: MethodCall, now: Long = System.currentTimeMillis(),
+             timeZone: TimeZone = TimeZone.getDefault(), parent: String? = null, run: String? = null) {
         val id = call.argument<Number>("id")?.toLong()
         val practice = requireNotNull(call.argument<String>("practice_id"))
         val rating = requireNotNull(call.argument<Int>("rating"))
@@ -283,8 +339,6 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
         val quantity = call.argument<Number>("quantity")?.toLong()
         val unitLabel = call.argument<String>("unit_label")
         require(quantity == null || !unitLabel.isNullOrBlank())
-        val now = System.currentTimeMillis()
-        val timeZone = TimeZone.getDefault()
         val values = ContentValues().apply {
             put("rating", rating)
             put("duration_seconds", call.argument<Number>("duration_seconds")?.toLong())
@@ -300,6 +354,8 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
             val day = call.argument<String>("day") ?: days.first()
             if (day !in days) throw PastDayException()
             values.put("practice_id", practice)
+            values.put("composite_id", parent)
+            values.put("run_id", run)
             values.put("day", day)
             values.put("saved_at", now)
             values.put("offset_minutes", timeZone.getOffset(now) / 60_000)
@@ -382,6 +438,10 @@ internal fun readTimerSettings(id: String, value: String): Map<String, Any>? {
     }
 }
 
+private fun Map<String, Any?>.memberIds() = (get("steps") as List<*>).map {
+    (it as Map<*, *>)["practiceId"] as String
+}
+
 internal fun readPractice(id: String, value: String): Map<String, Any?>? {
     if (id.isBlank()) return null
     return try {
@@ -395,12 +455,24 @@ internal fun readPractice(id: String, value: String): Map<String, Any?>? {
         val coefficient = setting.getDouble("coefficient")
         val unitLabel = if (setting.isNull("unitLabel")) null else setting.getString("unitLabel").trim()
         val archived = setting.getBoolean("archived")
+        val steps = if (!setting.has("steps")) emptyList() else {
+            val items = setting.getJSONArray("steps")
+            if (!timed || items.length() == 0) return null
+            List(items.length()) { index ->
+                val item = items.getJSONObject(index)
+                val child = item.getString("practiceId")
+                val seconds = item.getLong("seconds")
+                if (child.isBlank() || child == id || seconds !in 60..Int.MAX_VALUE || seconds % 60L != 0L) return null
+                mapOf("practiceId" to child, "seconds" to seconds.toInt())
+            }
+        }
         if (ru.isEmpty() || en.isEmpty() || !validPointsFormula(source, coefficient) ||
             supportsTicks && !timed || ticksByDefault && !supportsTicks ||
             source == "quantity" && unitLabel.isNullOrEmpty()
         ) return null
         mapOf(
             "id" to id, "ru" to ru, "en" to en,
+            "steps" to steps,
             "timed" to timed, "supportsTicks" to supportsTicks, "ticksByDefault" to ticksByDefault,
             "source" to source, "coefficient" to coefficient, "unitLabel" to unitLabel, "archived" to archived
         )

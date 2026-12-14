@@ -205,7 +205,7 @@ void main() {
       expect(find.byTooltip('Log practice'), findsNothing);
       expect(find.textContaining('8 repetitions'), findsOneWidget);
       await tap(find.text('Progress'));
-      expect(find.text('48 points'), findsOneWidget);
+      expect(find.text('60 points'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

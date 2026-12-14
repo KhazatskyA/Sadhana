@@ -120,6 +120,7 @@ class MainActivity : FlutterActivity() {
                                 requireNotNull(call.argument<String>("id"))
                             )
                             "save" -> database.save(call)
+                            "saveComposite" -> database.saveComposite(call)
                             "delete" -> database.delete(requireNotNull(call.argument<Number>("id")).toLong())
                             "exportBackup" -> {
                                 val uri = documentUri(call.argument<String>("uri"))
@@ -160,11 +161,18 @@ class MainActivity : FlutterActivity() {
                         "start" -> {
                             val interval = call.argument<Number>("intervalSeconds")?.toLong()
                             val wakeSeconds = call.argument<Number>("wakeSeconds")?.toLong()
-                            if (wakeSeconds != null && !WakeAlarm.canSchedule(this)) {
+                            val russian = call.argument<Boolean>("russian") == true
+                            val plan = call.argument<List<Map<String, Any?>>>("steps")?.let { items ->
+                                CompositePlan(russian, items.map {
+                                    CompositePlan.Step(it["practiceId"] as String, it["title"] as String,
+                                        it["seconds"] as Int, (it["intervalSeconds"] as Number?)?.toLong())
+                                })
+                            }
+                            if ((wakeSeconds != null || plan != null) && !WakeAlarm.canSchedule(this)) {
                                 result.error("alarm_permission", null, null)
                                 return@setMethodCallHandler
                             }
-                            startTimer(requireNotNull(call.argument<String>("practiceId")), interval, wakeSeconds, call.argument<Boolean>("russian") == true)
+                            startTimer(requireNotNull(call.argument<String>("practiceId")), interval, wakeSeconds, russian, plan)
                             result.success(null)
                         }
                         "setWake" -> {
@@ -407,7 +415,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun startTimer(practiceId: String, interval: Long?, wakeSeconds: Long?, russian: Boolean) {
+    private fun startTimer(practiceId: String, interval: Long?, wakeSeconds: Long?, russian: Boolean, plan: CompositePlan?) {
         check(practiceTimer.session() == null)
         val startedAt = SystemClock.elapsedRealtime()
         require(interval == null || interval in 1..IntervalTickWave.MAX_INTERVAL_SECONDS)
@@ -415,9 +423,9 @@ class MainActivity : FlutterActivity() {
         val hasAudio = practiceAudio.paths(practiceId).isNotEmpty()
         WakeAlarm.cancel(this)
         try {
-            practiceTimer.start(practiceId, startedAt, wakeSeconds)
+            practiceTimer.start(practiceId, startedAt, wakeSeconds, plan)
             if (wakeSeconds != null) WakeAlarm.schedule(this, startedAt + wakeSeconds * 1_000L)
-            if (interval != null || hasAudio) {
+            if (interval != null || hasAudio || plan != null) {
                 val intent = IntervalTimerService.intent(this, startedAt, interval, russian, practiceId)
                 checkNotNull(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     startForegroundService(intent)

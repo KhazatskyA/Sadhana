@@ -115,7 +115,7 @@ internal class DiaryBackup(private val database: DiaryDatabase) {
                     if (cursor.getType(index) !in Cursor.FIELD_TYPE_INTEGER..Cursor.FIELD_TYPE_FLOAT) return null
                     values.put(column, cursor.getDouble(index).takeIf { it.isFinite() } ?: return null)
                 }
-                "comment", "unit_label" -> {
+                "comment", "unit_label", "composite_id", "run_id" -> {
                     if (cursor.isNull(index)) continue
                     values.put(column, cursor.text(index) ?: return null)
                 }
@@ -177,7 +177,7 @@ internal class DiaryBackup(private val database: DiaryDatabase) {
         val requiredEntryColumns = setOf("id", "practice_id", "day", "saved_at", "rating")
         val entryColumns = requiredEntryColumns +
             listOf("offset_minutes", "measured", "duration_seconds", "distance_km", "comment",
-                "quantity", "unit_label")
+                "quantity", "unit_label", "composite_id", "run_id")
         val preferenceColumns = mapOf(
             "active" to listOf("id"),
             "settings" to listOf("key", "value")

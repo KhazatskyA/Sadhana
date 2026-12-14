@@ -31,14 +31,26 @@ internal class PracticeTimer(
         return mapOf(
             "practiceId" to requireNotNull(state.getString("practiceId", null)),
             "elapsed" to elapsed(),
-            "wakeSeconds" to wakeSeconds()
+            "wakeSeconds" to wakeSeconds(),
+            "announced" to state.getBoolean("announced", false)
         )
     }
 
-    fun start(practiceId: String, startedAt: Long, wakeSeconds: Long? = null) {
+    fun plan() = state.getString("plan", null)?.let(CompositePlan::decode)
+
+    fun announcedStep() = state.getInt("announcedStep", -1)
+
+    fun markAnnounced(start: Long, index: Int, isFinal: Boolean) {
+        if (startedAt() == start) {
+            state.edit().putInt("announcedStep", index).putBoolean("announced", isFinal).apply()
+        }
+    }
+
+    fun start(practiceId: String, startedAt: Long, wakeSeconds: Long? = null, plan: CompositePlan? = null) {
         check(session() == null)
         check(state.edit()
             .putString("practiceId", practiceId)
+            .putString("plan", plan?.encode())
             .putLong("startedAt", startedAt)
             .putInt("boot", bootCount())
             .apply { if (wakeSeconds != null) putLong(WAKE, wakeSeconds) }

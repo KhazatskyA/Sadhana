@@ -62,6 +62,16 @@ internal object WakeAlarm {
             if (state.getString(TOKEN, null) != token) return
             state.edit().remove(TOKEN).apply()
 
+            val timer = PracticeTimer(context)
+            val start = timer.startedAt()
+            val plan = timer.plan()
+            if (start != null && plan != null) {
+                val service = IntervalTimerService.intent(context, start, null, plan.russian)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(service)
+                else context.startService(service)
+                return
+            }
+
             val playback = TimerSoundPlayback(context)
             val handler = Handler(Looper.getMainLooper())
             val wakeLock = context.getSystemService(PowerManager::class.java)

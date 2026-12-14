@@ -36,6 +36,28 @@ class PracticeTimerTest : InstrumentationTestCase() {
         assertNull(timer().session())
     }
 
+    fun testCompositePlanAndFinalAnnouncementSurviveRecreation() {
+        val start = elapsedRealtime
+        val plan = CompositePlan(true, listOf(
+            CompositePlan.Step("kirtan", "Киртан", 60, null),
+            CompositePlan.Step("lesson_4", "Четвёртый урок", 180, 30)
+        ))
+        timer().start("custom_plan", start, plan = plan)
+        elapsedRealtime += 65_000
+        val restored = timer().plan()!!
+        assertEquals(plan.steps, restored.steps)
+        assertTrue(restored.russian)
+        assertEquals(1, restored.position(timer().elapsed()).index)
+        timer().markAnnounced(start - 1, 2, true)
+        assertEquals(false, timer().session()!!["announced"])
+        timer().markAnnounced(start, 1, false)
+        assertEquals(1, timer().announcedStep())
+        timer().markAnnounced(start, 2, true)
+        assertEquals(true, timer().session()!!["announced"])
+        timer().clear()
+        assertNull(timer().plan())
+    }
+
     fun testRebootDiscardsTimestampEvenIfNewUptimeIsGreater() {
         timer().start("lesson_4", elapsedRealtime)
         boot++

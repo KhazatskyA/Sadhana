@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'dial.dart';
 import 'diary.dart';
 import 'number_picker.dart';
+import 'rating_picker.dart';
 import 'ui.dart';
 
 Future<bool> editEntry(
@@ -63,7 +64,7 @@ class EntryEditor extends StatefulWidget {
 
 class _EntryEditorState extends State<EntryEditor> {
   final _form = GlobalKey<FormState>();
-  late int _rating = widget.existing?.rating ?? 4;
+  late int _rating = widget.existing?.rating ?? defaultRating;
   late final bool _measured =
       widget.measuredMinutes != null || widget.existing?.measured == true;
   late int? _minutes =
@@ -232,74 +233,17 @@ class _EntryEditorState extends State<EntryEditor> {
                 ],
                 SectionLabel(context.textFor('Рейтинг', 'Rating')),
                 if (readOnly)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      '$_rating / 9',
-                      style: theme.textTheme.headlineSmall,
-                    ),
+                  Text(
+                    ratingLabel(context, _rating) ?? '$_rating / 9',
+                    style: theme.textTheme.headlineSmall,
                   )
-                else ...[
-                  Row(
-                    spacing: Space.xs,
-                    children: [
-                      for (var rating = 0; rating <= 9; rating++)
-                        Expanded(
-                          child: Semantics(
-                            selected: rating == _rating,
-                            child: OutlinedButton(
-                              onPressed: _busy
-                                  ? null
-                                  : () => setState(() => _rating = rating),
-                              style: OutlinedButton.styleFrom(
-                                padding: EdgeInsets.zero,
-                                minimumSize: const Size(0, 52),
-                                backgroundColor: rating == _rating
-                                    ? colors.primary
-                                    : colors.surfaceContainerLow,
-                                foregroundColor: rating == _rating
-                                    ? colors.onPrimary
-                                    : colors.onSurface,
-                                side: rating == _rating
-                                    ? BorderSide(
-                                        color: colors.onSurface.withValues(
-                                          alpha: 0.6,
-                                        ),
-                                        width: 1.3,
-                                      )
-                                    : inkLine(colors, width: 1.1),
-                                shape: SketchBorder(
-                                  radius: 10,
-                                  wobble: 1,
-                                  seed: rating,
-                                ),
-                              ),
-                              child: HandNumber('$rating', size: 26),
-                            ),
-                          ),
-                        ),
-                    ],
+                else
+                  RatingPicker(
+                    value: _rating,
+                    onChanged: _busy
+                        ? null
+                        : (value) => setState(() => _rating = value),
                   ),
-                  const SizedBox(height: Space.s),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          context.textFor('0 — не получилось', '0 — didn’t go'),
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                      Text(
-                        context.textFor('9 — превосходно', '9 — excellent'),
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
                 if (_minutes != null ||
                     _distance != null ||
                     _quantity != null ||
@@ -403,6 +347,61 @@ class _EntryEditorState extends State<EntryEditor> {
       ),
     );
   }
+}
+
+Future<void> requestAlarmPermission(
+  BuildContext context,
+  DiaryStore store, {
+  bool composite = false,
+}) async {
+  final open = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: OneLine(
+        Text(
+          composite
+              ? context.textFor('Сигналы этапов', 'Step alerts')
+              : context.textFor('Сигнал пробуждения', 'Wake-up alarm'),
+        ),
+      ),
+      content: Text(
+        context.textFor(
+          'Разрешите Sadhana устанавливать точные будильники в настройках Android. Затем вернитесь и нажмите «Старт».',
+          'Allow Sadhana to set exact alarms in Android settings. Then return and tap Start.',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: Text(context.textFor('Отмена', 'Cancel')),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(true),
+          child: Text(context.textFor('Настройки', 'Settings')),
+        ),
+      ],
+    ),
+  );
+  if (open != true || !context.mounted) return;
+  try {
+    await store.openAlarmSettings();
+  } on PlatformException {
+    if (context.mounted) showTimerError(context);
+  }
+}
+
+void showTimerError(BuildContext context) {
+  UiSounds.play(UiSound.error);
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: Text(
+        context.textFor(
+          'Ошибка таймера. Попробуйте ещё раз.',
+          'Timer error. Try again.',
+        ),
+      ),
+    ),
+  );
 }
 
 class TimerScreen extends StatefulWidget {
@@ -612,44 +611,11 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
     } on PlatformException catch (error) {
       if (!mounted) return;
       if (error.code == 'alarm_permission') {
-        await _requestAlarmPermission();
+        await requestAlarmPermission(context, widget.store);
       } else {
-        _showTimerError();
+        showTimerError(context);
       }
       if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _requestAlarmPermission() async {
-    final open = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: OneLine(
-          Text(context.textFor('Сигнал пробуждения', 'Wake-up alarm')),
-        ),
-        content: Text(
-          context.textFor(
-            'Разрешите Sadhana устанавливать точные будильники в настройках Android. Затем вернитесь и нажмите «Старт».',
-            'Allow Sadhana to set exact alarms in Android settings. Then return and tap Start.',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(context.textFor('Отмена', 'Cancel')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(context.textFor('Настройки', 'Settings')),
-          ),
-        ],
-      ),
-    );
-    if (open != true || !mounted) return;
-    try {
-      await widget.store.openAlarmSettings();
-    } on PlatformException {
-      if (mounted) _showTimerError();
     }
   }
 
@@ -706,25 +672,11 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
         _wakeEnabled = _sessionTarget != null;
       });
       if (error.code == 'alarm_permission') {
-        await _requestAlarmPermission();
+        await requestAlarmPermission(context, widget.store);
       } else {
-        _showTimerError();
+        showTimerError(context);
       }
     }
-  }
-
-  void _showTimerError() {
-    UiSounds.play(UiSound.error);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          context.textFor(
-            'Ошибка таймера. Попробуйте ещё раз.',
-            'Timer error. Try again.',
-          ),
-        ),
-      ),
-    );
   }
 
   /// What the running signals do and when the alarm rings. They are set
@@ -821,7 +773,7 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
     } on PlatformException {
       if (!mounted) return;
       setState(() => _busy = false);
-      _showTimerError();
+      showTimerError(context);
     }
   }
 

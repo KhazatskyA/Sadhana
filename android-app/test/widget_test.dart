@@ -145,7 +145,7 @@ void main() {
     expect(find.text('No entries yet'), findsOneWidget);
     await tap(find.byType(BackButton));
     await tap(find.byTooltip('Log practice'));
-    final defaultRating = find.widgetWithText(OutlinedButton, '4');
+    final defaultRating = find.widgetWithText(OutlinedButton, 'Okay');
     expect(
       find.ancestor(
         of: defaultRating,
@@ -155,9 +155,9 @@ void main() {
       ),
       findsOneWidget,
     );
-    await tap(find.widgetWithText(OutlinedButton, '0'));
+    await tap(find.widgetWithText(OutlinedButton, 'Terrible'));
     await tap(find.widgetWithText(FilledButton, 'Save'));
-    expect(rows.single['rating'], 0);
+    expect(rows.single['rating'], 1);
     expect(rows.single['duration_seconds'], isNull);
 
     final saved = rows.single;
@@ -167,6 +167,7 @@ void main() {
         'id': 2,
         'day': yesterdayKey,
         'comment': 'Past entry',
+        'rating': 4,
         'duration_seconds': 7500,
         'measured': 1,
         'distance_km': 3,
@@ -194,7 +195,7 @@ void main() {
     expect(find.text('Save'), findsNothing);
     await tap(find.byType(BackButton));
     await tap(find.byKey(const ValueKey(1)));
-    await tap(find.widgetWithText(OutlinedButton, '9'));
+    await tap(find.widgetWithText(OutlinedButton, 'Excellent'));
     await tap(find.widgetWithText(FilledButton, 'Save'));
     expect(saved['rating'], 9);
     expect(find.bySemanticsLabel(RegExp('Rating 9 of 9')), findsOneWidget);
@@ -205,11 +206,13 @@ void main() {
     expect(find.bySemanticsLabel('Completions yesterday — 1'), findsOneWidget);
     expect(find.widgetWithText(ListTile, 'Kirtan'), findsNothing);
     await tap(find.widgetWithText(ListTile, 'Guru Sakash'));
+    expect(find.text('Previous rating — 4 of 9'), findsOneWidget);
     await pickNumber(tester, 'Duration', {'whole-1': 6});
     await pickNumber(tester, 'Distance', {'whole-1': 4});
     await tap(find.widgetWithText(FilledButton, 'Save'));
     final yesterday = rows.firstWhere((row) => row['id'] == 2);
     expect(yesterday['day'], yesterdayKey);
+    expect(yesterday['rating'], 4);
     expect(yesterday['duration_seconds'], 7560);
     expect(yesterday['measured'], 1);
     expect(yesterday['distance_km'], 4);
@@ -221,7 +224,7 @@ void main() {
       tester.widget<PageHeading>(find.byType(PageHeading)).detail,
       tester.element(find.byType(PageHeading)).fullDate(previousDay(day)),
     );
-    await tap(find.widgetWithText(OutlinedButton, '7'));
+    await tap(find.widgetWithText(OutlinedButton, 'Good'));
     await tap(find.widgetWithText(FilledButton, 'Save'));
     expect(rows.last['day'], yesterdayKey);
     expect(rows.last['rating'], 7);

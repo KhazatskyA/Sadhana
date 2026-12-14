@@ -107,7 +107,12 @@ class _ProgressScreenState extends State<ProgressScreen> {
   @override
   Widget build(BuildContext context) {
     final catalog = widget.catalog ?? practicesById;
-    final recorded = {for (final entry in widget.entries) entry.practiceId};
+    final recorded = {
+      for (final entry in widget.entries) ...[
+        entry.practiceId,
+        ?entry.compositeId,
+      ],
+    };
     final available = catalog.values
         .where(
           (practice) => !practice.archived || recorded.contains(practice.id),

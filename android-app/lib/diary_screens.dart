@@ -41,6 +41,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => PracticeEditor(
+          catalog: _catalog,
           practice: practice,
           hasFormulaOverride: _formulas.containsKey(practice?.id),
           onSave: _savePractice,
@@ -63,7 +64,10 @@ class _CatalogScreenState extends State<CatalogScreen> {
   }
 
   Future<void> _deletePractice(Practice practice) async {
-    if (!await confirmPracticeDeletion(context, practice) || !mounted) return;
+    if (!await confirmPracticeDeletion(context, practice, _catalog) ||
+        !mounted) {
+      return;
+    }
     setState(() => _pending.add(practice.id));
     try {
       await _savePractice(practice.asArchived());
@@ -199,11 +203,16 @@ class _CatalogScreenState extends State<CatalogScreen> {
                     secondary: PracticeMark(practice),
                     title: Text(context.practiceTitle(practice)),
                     subtitle: Text(
-                      formulaText(
-                        context,
-                        _formulas[practice.id] ?? practice.defaultFormula,
-                        practice,
-                      ),
+                      practice.isComposite
+                          ? context.textFor(
+                              'Этапов — ${practice.steps.length} · ${context.minutesText(practice.totalSeconds ~/ 60)}',
+                              'Steps — ${practice.steps.length} · ${context.minutesText(practice.totalSeconds ~/ 60)}',
+                            )
+                          : formulaText(
+                              context,
+                              _formulas[practice.id] ?? practice.defaultFormula,
+                              practice,
+                            ),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -226,17 +235,18 @@ class _CatalogScreenState extends State<CatalogScreen> {
                         Expanded(
                           child: Wrap(
                             children: [
-                              InkLink(
-                                context.textFor('Очки', 'Points'),
-                                onPressed: pending
-                                    ? null
-                                    : () => _editFormula(practice),
-                                leading: DoodleIcon(
-                                  Doodle.star,
-                                  size: 18,
-                                  color: colors.accentInk,
+                              if (!practice.isComposite)
+                                InkLink(
+                                  context.textFor('Очки', 'Points'),
+                                  onPressed: pending
+                                      ? null
+                                      : () => _editFormula(practice),
+                                  leading: DoodleIcon(
+                                    Doodle.star,
+                                    size: 18,
+                                    color: colors.accentInk,
+                                  ),
                                 ),
-                              ),
                               InkLink(
                                 context.textFor('Изменить', 'Edit'),
                                 onPressed: pending
@@ -313,6 +323,9 @@ class TodayScreen extends StatelessWidget {
     final byPractice = <String, List<DiaryEntry>>{};
     for (final entry in entries) {
       (byPractice[entry.practiceId] ??= []).add(entry);
+      if (entry.compositeId case final id?) {
+        (byPractice[id] ??= []).add(entry);
+      }
     }
     final theme = Theme.of(context);
     final done = enabled
@@ -490,7 +503,9 @@ class _PracticeRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final count = entries.length;
+    final count = practice.isComposite
+        ? entries.map((e) => e.runId).toSet().length
+        : entries.length;
     final minutes = entries.fold(0, (sum, e) => sum + (e.durationMinutes ?? 0));
     final km = entries.fold(0, (sum, e) => sum + (e.distance ?? 0));
     final quantity = entries.fold(0, (sum, e) => sum + (e.quantity ?? 0));
@@ -500,8 +515,10 @@ class _PracticeRow extends StatelessWidget {
         : [
             context.timesText(count),
             if (minutes > 0) context.minutesText(minutes),
-            if (km > 0) '${context.number(km)} ${context.textFor('км', 'km')}',
-            if (quantity > 0) '${context.number(quantity)} $unit',
+            if (!practice.isComposite && km > 0)
+              '${context.number(km)} ${context.textFor('км', 'km')}',
+            if (!practice.isComposite && quantity > 0)
+              '${context.number(quantity)} $unit',
           ].join(' · ');
     return Sheet(
       padding: EdgeInsets.zero,
@@ -802,7 +819,9 @@ Iterable<Widget> entryCards(
 }
 
 class PracticeEntriesScreen extends StatefulWidget {
+  final Map<String, Practice> catalog;
   const PracticeEntriesScreen({
+    this.catalog = const {},
     required this.store,
     required this.practice,
     required this.onChange,
@@ -853,7 +872,7 @@ class _PracticeEntriesScreenState extends State<PracticeEntriesScreen> {
     if (await editEntry(
           context,
           widget.store,
-          widget.practice,
+          widget.catalog[entry.practiceId] ?? widget.practice,
           existing: entry,
         ) &&
         mounted) {
@@ -949,7 +968,16 @@ class _PracticeEntriesScreenState extends State<PracticeEntriesScreen> {
                             Space.xs,
                           ),
                           title: OneLine(
-                            Text(_entryDetails(context, entry).join(' · ')),
+                            Text(
+                              [
+                                if (widget.practice.isComposite)
+                                  widget.catalog[entry.practiceId]?.title(
+                                        context.russian,
+                                      ) ??
+                                      entry.practiceId,
+                                ..._entryDetails(context, entry),
+                              ].join(' · '),
+                            ),
                           ),
                           subtitle: entry.comment == null
                               ? null
