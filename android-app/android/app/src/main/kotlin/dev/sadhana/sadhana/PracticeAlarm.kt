@@ -138,7 +138,12 @@ internal object PracticeAlarmScheduler {
         state.edit().putString(TOKEN, token).apply()
     }
 
-    private data class Reminder(val alarm: PracticeAlarm, val names: List<String>, val russian: Boolean)
+    private data class Reminder(
+        val alarm: PracticeAlarm,
+        val names: List<String>,
+        val compositeNames: List<String>,
+        val russian: Boolean
+    )
 
     private fun upcoming(database: DiaryDatabase, after: Long): List<Pair<Long, Reminder>> {
         val alarms = database.practiceAlarms().filter { it.enabled }
@@ -147,16 +152,22 @@ internal object PracticeAlarmScheduler {
         val russian = (database.setting("language") ?: Locale.getDefault().language) == "ru"
         val language = if (russian) "ru" else "en"
         return alarms.mapNotNull { alarm ->
-            val names = alarm.practices.mapNotNull { practice ->
+            val names = mutableListOf<String>()
+            val compositeNames = mutableListOf<String>()
+            for (practice in alarm.practices) {
                 val override = overrides[practice.id]
-                when {
-                    override != null -> if (override["archived"] == true) null else override[language] as String
-                    practice.id.startsWith("custom_") -> null
+                val name = when {
+                    override?.get("archived") == true -> continue
+                    override != null -> override[language] as String
+                    practice.id.startsWith("custom_") -> continue
                     russian -> practice.ru
                     else -> practice.en
                 }
+                if ((override?.get("steps") as? List<*>)?.isNotEmpty() == true) compositeNames.add(name)
+                else names.add(name)
             }
-            if (names.isEmpty()) null else alarm.nextAfter(after) to Reminder(alarm, names, russian)
+            if (names.isEmpty() && compositeNames.isEmpty()) null
+            else alarm.nextAfter(after) to Reminder(alarm, names, compositeNames, russian)
         }
     }
 
@@ -196,7 +207,7 @@ internal object PracticeAlarmScheduler {
                     PracticeAlarmService.ring(context, due.map { (_, reminder) ->
                         RingingPracticeAlarm(
                             reminder.alarm.id, reminder.names, reminder.russian, reminder.alarm.sound,
-                            startedAt + reminder.alarm.ringMinutes * 60_000L
+                            startedAt + reminder.alarm.ringMinutes * 60_000L, reminder.compositeNames
                         )
                     })
                 }

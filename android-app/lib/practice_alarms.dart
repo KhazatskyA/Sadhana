@@ -56,7 +56,8 @@ class PracticeAlarm {
   Iterable<Practice> practices(Map<String, Practice> catalog) => _practiceIds
       .map((id) => catalog[id])
       .whereType<Practice>()
-      .where((practice) => !practice.archived);
+      .where((practice) => !practice.archived)
+      .compositesFirst;
 }
 
 const _everyDay = 127;
@@ -628,7 +629,7 @@ class _AlarmEditorState extends State<_AlarmEditor> {
               padding: const EdgeInsets.symmetric(vertical: Space.xs),
               child: Column(
                 children: [
-                  for (final practice in widget.catalog.values)
+                  for (final practice in widget.catalog.values.compositesFirst)
                     if (!practice.archived)
                       CheckboxListTile(
                         enabled: !_busy,

@@ -138,7 +138,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final visible = _catalog.values
+    final visible = _catalog.values.compositesFirst
         .where((practice) => !practice.archived)
         .toList();
     final activeCount = visible
@@ -317,7 +317,7 @@ class TodayScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final enabled = catalog.values
+    final enabled = catalog.values.compositesFirst
         .where((practice) => !practice.archived && active.contains(practice.id))
         .toList();
     final byPractice = <String, List<DiaryEntry>>{};

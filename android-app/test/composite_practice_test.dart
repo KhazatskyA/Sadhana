@@ -32,14 +32,23 @@ class _Diary {
     'steps': plan.map((step) => step.toMap()).toList(),
   };
 
-  Future<void> open(WidgetTester tester, {String language = 'en'}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    String language = 'en',
+    bool mixed = false,
+  }) async {
     tester.view.physicalSize = const Size(390, 870);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final messenger = tester.binding.defaultBinaryMessenger;
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     const alarms = MethodChannel('dev.sadhana.diary/alarms');
-    messenger.setMockMethodCallHandler(alarms, (_) async => false);
+    messenger.setMockMethodCallHandler(
+      alarms,
+      (call) async => call.method == 'permissions'
+          ? {'exact': true, 'notifications': true}
+          : false,
+    );
     addTearDown(() => messenger.setMockMethodCallHandler(alarms, null));
     const db = MethodChannel('dev.sadhana.diary/database');
     const timer = MethodChannel('dev.sadhana.diary/timer');
@@ -47,10 +56,23 @@ class _Diary {
       switch (call.method) {
         case 'preferences':
           return {
-            'active': [if (practice != null) 'custom_plan'],
+            'active': [
+              if (mixed) 'guru_sakash',
+              if (practice != null) 'custom_plan',
+            ],
             'catalog': [?practice],
             'language': language,
           };
+        case 'practiceAlarms':
+          return [
+            {
+              'id': 'alarm',
+              'minute': 480,
+              'weekdays': 127,
+              'enabled': true,
+              'practiceIds': ['guru_sakash', 'custom_plan'],
+            },
+          ];
         case 'days':
           return [];
         case 'progress':
@@ -125,6 +147,40 @@ void main() {
     expect(performedSteps(plan, 900).map((s) => s.seconds), [60, 180, 120]);
     expect(performedSteps(plan, null), plan);
   });
+
+  testWidgets(
+    'sets come first on both days, in the catalog, progress and alarms',
+    (tester) async {
+      await _Diary().open(tester, mixed: true);
+      void expectSetFirst() {
+        expect(
+          tester.getTopLeft(find.text('Morning')).dy,
+          lessThan(tester.getTopLeft(find.text('Guru Sakash')).dy),
+        );
+      }
+
+      expectSetFirst();
+      await tester.tapVisible(find.byTooltip('Go to yesterday'));
+      expectSetFirst();
+      await tester.tapVisible(find.text('Edit list'));
+      expectSetFirst();
+      await tester.tapVisible(find.byType(BackButton));
+      await tester.tapVisible(find.text('Progress'));
+      await tester.tapVisible(find.text('All practices'));
+      expectSetFirst();
+      await tester.tapVisible(find.text('Morning'));
+      await tester.tapVisible(find.text('More'));
+      await tester.tapVisible(find.text('Alarms'));
+      await tester.tapVisible(find.text('Every day\nMorning, Guru Sakash'));
+      await tester.scrollUntilVisible(
+        find.text('Morning'),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expectSetFirst();
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets(
     'catalog creates numbered, reorderable timed steps with repeats',

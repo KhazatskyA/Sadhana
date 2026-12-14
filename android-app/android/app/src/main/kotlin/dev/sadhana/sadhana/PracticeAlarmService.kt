@@ -20,11 +20,13 @@ internal data class RingingPracticeAlarm(
     val names: List<String>,
     val russian: Boolean,
     val sound: TimerSound,
-    val expiresAt: Long
+    val expiresAt: Long,
+    val compositeNames: List<String> = emptyList()
 ) {
     fun toBundle() = Bundle().apply {
         putString("id", id)
         putStringArrayList("names", ArrayList(names))
+        putStringArrayList("compositeNames", ArrayList(compositeNames))
         putBoolean("russian", russian)
         putString("sound", sound.id)
         putLong("expiresAt", expiresAt)
@@ -36,7 +38,8 @@ internal data class RingingPracticeAlarm(
             requireNotNull(bundle.getStringArrayList("names")),
             bundle.getBoolean("russian"),
             requireNotNull(TimerSound.find(bundle.getString("sound"))),
-            bundle.getLong("expiresAt")
+            bundle.getLong("expiresAt"),
+            bundle.getStringArrayList("compositeNames").orEmpty()
         )
     }
 }
@@ -47,6 +50,7 @@ class PracticeAlarmService : Service() {
     private val playback by lazy { TimerSoundPlayback(this) }
     private val alarms = linkedMapOf<String, RingingPracticeAlarm>()
     private val reminders = linkedSetOf<String>()
+    private val compositeReminders = linkedSetOf<String>()
     private var russian = false
     private var currentSound: TimerSound? = null
 
@@ -68,6 +72,7 @@ class PracticeAlarmService : Service() {
         for (alarm in incoming) {
             alarms[alarm.id] = alarm
             reminders.addAll(alarm.names)
+            compositeReminders.addAll(alarm.compositeNames)
         }
         createChannel(this, russian)
         startForeground(NOTIFICATION_ID, notification(ringing = true))
@@ -108,6 +113,7 @@ class PracticeAlarmService : Service() {
         }
         alarms.clear()
         reminders.clear()
+        compositeReminders.clear()
         stopSelf()
     }
 
@@ -145,12 +151,13 @@ class PracticeAlarmService : Service() {
                 builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             }
         }
+        val ordered = compositeReminders + reminders
         return builder
             .setSmallIcon(R.drawable.ic_practice_alarm)
             .setCategory(Notification.CATEGORY_ALARM)
             .setContentTitle(title)
-            .setContentText(reminders.joinToString(", "))
-            .setStyle(Notification.BigTextStyle().bigText(reminders.joinToString("\n")))
+            .setContentText(ordered.joinToString(", "))
+            .setStyle(Notification.BigTextStyle().bigText(ordered.joinToString("\n")))
             .setContentIntent(PracticeAlarmScheduler.openToday(this, ringing))
             .setOngoing(ringing)
             .setOnlyAlertOnce(true)

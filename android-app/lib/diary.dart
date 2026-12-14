@@ -100,6 +100,12 @@ class Practice {
   );
 }
 
+extension PracticeOrder on Iterable<Practice> {
+  /// Keep the original order within both groups.
+  Iterable<Practice> get compositesFirst =>
+      where((p) => p.isComposite).followedBy(where((p) => !p.isComposite));
+}
+
 enum PointsSource { completion, minutes, kilometers, quantity }
 
 /// Every entry is rounded before daily totals are added together.

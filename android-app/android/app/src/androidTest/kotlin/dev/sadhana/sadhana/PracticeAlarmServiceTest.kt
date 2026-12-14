@@ -20,7 +20,7 @@ class PracticeAlarmServiceTest : InstrumentationTestCase() {
         fun start(duration: Long) {
             val alarm = RingingPracticeAlarm(
                 UUID.randomUUID().toString(), listOf("Test practice"), false, TimerSound.BELL,
-                SystemClock.elapsedRealtime() + duration
+                SystemClock.elapsedRealtime() + duration, compositeNames = listOf("Morning")
             )
             instrumentation.runOnMainSync { PracticeAlarmService.ring(context, listOf(alarm)) }
         }
@@ -34,7 +34,7 @@ class PracticeAlarmServiceTest : InstrumentationTestCase() {
                 notification()?.let {
                     it.actions.isNullOrEmpty() &&
                         it.flags and Notification.FLAG_ONGOING_EVENT == 0 &&
-                        it.extras.getString(Notification.EXTRA_TEXT) == "Test practice"
+                        it.extras.getString(Notification.EXTRA_TEXT) == "Morning, Test practice"
                 } == true
             }
 

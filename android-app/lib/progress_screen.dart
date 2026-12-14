@@ -113,7 +113,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
         ?entry.compositeId,
       ],
     };
-    final available = catalog.values
+    final available = catalog.values.compositesFirst
         .where(
           (practice) => !practice.archived || recorded.contains(practice.id),
         )
