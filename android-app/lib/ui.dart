@@ -68,9 +68,9 @@ abstract final class Space {
 
 const double cardRadius = 16;
 
-/// Handwritten font for headings, a bookish serif for everything else.
+/// Handwritten font for headings, a warm rounded sans for everything else.
 const handFont = 'Caveat';
-const bodyFont = 'Lora';
+const bodyFont = 'Nunito';
 
 /// The ink stroke around cards and controls.
 BorderSide inkLine(ColorScheme colors, {double width = 1.3}) =>
@@ -167,6 +167,9 @@ ThemeData diaryTheme(Brightness brightness) {
     bodyColor: colors.onSurface,
     displayColor: colors.onSurface,
   );
+  // Nunito is drawn with open spacing of its own: Material's extra tracking
+  // makes it look loose.
+  const flat = TextStyle(letterSpacing: 0);
   TextStyle hand(double size, {double height = 1.1}) => TextStyle(
     fontFamily: handFont,
     fontSize: size,
@@ -175,18 +178,40 @@ ThemeData diaryTheme(Brightness brightness) {
     color: colors.onSurface,
     letterSpacing: 0,
   );
-  final text = body.copyWith(
-    displayLarge: hand(64),
-    displayMedium: hand(52),
-    displaySmall: hand(42),
-    headlineLarge: hand(40),
-    headlineMedium: hand(34),
-    headlineSmall: hand(30),
-    titleLarge: hand(28),
-    titleMedium: body.titleMedium?.copyWith(fontWeight: FontWeight.w600),
-    titleSmall: body.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-    labelLarge: body.labelLarge?.copyWith(fontWeight: FontWeight.w600),
-  );
+  final text = body
+      .merge(
+        const TextTheme(
+          bodyLarge: flat,
+          bodyMedium: flat,
+          bodySmall: flat,
+          labelLarge: flat,
+          labelMedium: flat,
+          labelSmall: flat,
+          titleMedium: flat,
+          titleSmall: flat,
+        ),
+      )
+      .copyWith(
+        displayLarge: hand(64),
+        displayMedium: hand(52),
+        displaySmall: hand(42),
+        headlineLarge: hand(40),
+        headlineMedium: hand(34),
+        headlineSmall: hand(30),
+        titleLarge: hand(28),
+        titleMedium: body.titleMedium?.copyWith(
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0,
+        ),
+        titleSmall: body.titleSmall?.copyWith(
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0,
+        ),
+        labelLarge: body.labelLarge?.copyWith(
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0,
+        ),
+      );
   final buttonText = TextStyle(
     fontFamily: bodyFont,
     fontSize: 15,
