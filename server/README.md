@@ -75,7 +75,23 @@ npm run build --prefix admin
 cargo build --manifest-path server/Cargo.toml --release --locked
 ```
 
-На совместимый VPS перенесите `server/target/release/sadhana-server` и `admin/dist`. Запускайте от отдельного пользователя. Задайте переменные окружения `SADHANA_DB` (путь к БД вне каталога статики), `SADHANA_STATIC` (путь к dist) и `SADHANA_APP_KEY` (например, результат `openssl rand -hex 32`). Для первого входа создайте администратора командой `sadhana-server add-admin admin` с паролем из стандартного ввода. Запустите бинарный файл без аргументов. По умолчанию `SADHANA_BIND=127.0.0.1:8787`. Для внешней сети настройте TLS на входном прокси, не открывайте HTTP-порт наружу. Оставьте `SADHANA_LOCAL_HTTP` неопределённой, чтобы cookie передавалась только по HTTPS. Исключите запись IP, тел запросов и ключей в журналы прокси.
+На совместимый VPS перенесите `server/target/release/sadhana-server` и `admin/dist`. Запускайте от отдельного пользователя. Задайте переменные окружения `SADHANA_DB` (путь к БД вне каталога статики), `SADHANA_STATIC` (путь к dist) и `SADHANA_APP_KEY` (например, результат `openssl rand -hex 32`). Для первого входа создайте администратора командой `sadhana-server add-admin admin` с паролем из стандартного ввода. Запустите бинарный файл без аргументов. По умолчанию `SADHANA_BIND=127.0.0.1:8787`. Для внешней сети используйте встроенный HTTPS или TLS на входном прокси. Не открывайте HTTP-порт наружу. Оставьте `SADHANA_LOCAL_HTTP` неопределённой, чтобы cookie передавалась только по HTTPS. Исключите запись IP, тел запросов и ключей в журналы прокси.
+
+### Служба на vpn.havus.ru
+
+[Редактор и API](https://vpn.havus.ru:8443/) обслуживает [sadhana.service](deploy/sadhana.service) на порту 8443. Процесс работает от системного пользователя `sadhana`. Двоичный файл и статика находятся в `/opt/sadhana`, база в `/var/lib/sadhana/sadhana.sqlite`, ключ приложения в `/etc/sadhana/server.env` с правами 0600. Не заменяйте базу и ключ при обновлении файлов программы.
+
+При заданных `SADHANA_TLS_CERT` и `SADHANA_TLS_KEY` сервер сам обслуживает HTTPS. В службе systemd передаёт сертификат и приватный ключ через LoadCredential. После обновления сертификата [обработчик Certbot](deploy/renew-sadhana) из `/etc/letsencrypt/renewal-hooks/deploy/sadhana` перезапускает активную службу для чтения новых файлов.
+
+```sh
+systemctl status sadhana.service
+systemctl show sadhana.service -p MemoryCurrent -p MainPID -p NRestarts
+journalctl -u sadhana.service -n 50 --no-pager
+free -h
+df -h /var/lib/sadhana
+```
+
+Для сборки APK с подключением к VPS используйте из `android-app` команду `flutter build apk --release --target-platform android-arm64 --dart-define-from-file=../.local/vpn.havus.ru/mobile.json`. У этой сборки и локальной отладки разные адреса и ключи. Файлы конфигурации и пароли исключены из Git.
 
 ## Проверка
 

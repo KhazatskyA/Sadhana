@@ -11,6 +11,7 @@ use axum::{
 use model::{WireSet, document};
 use rand::{RngCore, rngs::OsRng};
 use rusqlite::{Connection, OptionalExtension, params};
+use rustls as _; // Select the ring provider via Cargo features for axum-server.
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -115,8 +116,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("Local HTTP requires loopback".into());
     }
     let app = router(db, key.parse()?, secure);
-    println!("Sadhana listening on {addr}");
-    axum::serve(listener, app).await?;
+    match (
+        env::var_os("SADHANA_TLS_CERT"),
+        env::var_os("SADHANA_TLS_KEY"),
+    ) {
+        (Some(cert), Some(key)) if secure => {
+            let config = axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key).await?;
+            println!("Sadhana listening on https://{addr}");
+            axum_server::from_tcp_rustls(listener.into_std()?, config)?
+                .serve(app.into_make_service())
+                .await?;
+        }
+        (None, None) => {
+            println!("Sadhana listening on http://{addr}");
+            axum::serve(listener, app).await?;
+        }
+        _ => {
+            return Err(
+                "Set both SADHANA_TLS_CERT and SADHANA_TLS_KEY without SADHANA_LOCAL_HTTP".into(),
+            );
+        }
+    }
     Ok(())
 }
 fn router(db: Connection, key: HeaderValue, secure: bool) -> Router {

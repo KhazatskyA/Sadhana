@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+if [ "$RENEWED_LINEAGE" = /etc/letsencrypt/live/vpn.havus.ru ]; then
+    systemctl try-restart sadhana.service
+fi
