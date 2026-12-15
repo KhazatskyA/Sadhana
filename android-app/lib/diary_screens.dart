@@ -438,12 +438,12 @@ class TodayScreen extends StatelessWidget {
           TodaySection.practices,
           context.textFor('Практики', 'Practices'),
           '${enabled.length}',
-          trailing: InkLink(
-            context.textFor('Изменить список', 'Edit list'),
+          trailing: IconButton(
+            tooltip: context.textFor('Изменить список', 'Edit list'),
             onPressed: onCatalog,
-            leading: DoodleIcon(
+            icon: DoodleIcon(
               Doodle.pencil,
-              size: 18,
+              size: 22,
               color: theme.colorScheme.accentInk,
             ),
           ),
@@ -608,7 +608,7 @@ class _FoldSection extends StatelessWidget {
                 child: Row(
                   children: [
                     Flexible(
-                      flex: 3,
+                      flex: 6,
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
                         alignment: AlignmentDirectional.centerStart,
@@ -638,21 +638,14 @@ class _FoldSection extends StatelessWidget {
                         ),
                       ),
                     ],
+                    if (!folded && trailing != null) trailing!,
                     const Spacer(),
-                    if (!folded && trailing != null)
-                      Flexible(
-                        flex: 2,
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: AlignmentDirectional.centerEnd,
-                          child: trailing,
-                        ),
-                      ),
                     AnimatedRotation(
                       turns: folded ? 0 : 0.5,
                       duration: const Duration(milliseconds: 200),
                       child: Padding(
-                        padding: const EdgeInsets.all(Space.s),
+                        // Flush with the right edge of the cards below.
+                        padding: const EdgeInsets.symmetric(vertical: Space.s),
                         child: DoodleIcon(
                           Doodle.chevron,
                           size: 24,
