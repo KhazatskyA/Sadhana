@@ -54,6 +54,18 @@ class IntervalTimerService : Service() {
                 if (startedAt == -1L) stopSelf(startId)
                 return START_NOT_STICKY
             }
+            if (plan != null && practiceTimer.paused()) {
+                // Silence until «Продолжить» restarts the service with the moved start.
+                closePlayback()
+                handler.removeCallbacks(advance)
+                WakeAlarm.cancel(this)
+                startedAt = start
+                stepIndex = -1
+                val title = plan.steps.getOrNull(plan.position(practiceTimer.elapsed()).index)?.title
+                startForeground(NOTIFICATION_ID, notification(plan.russian, false, title,
+                    paused = true))
+                return START_REDELIVER_INTENT
+            }
             if (startedAt != start) {
                 closePlayback()
                 startedAt = start
@@ -75,7 +87,7 @@ class IntervalTimerService : Service() {
         val (index, offset) = plan.position(practiceTimer.elapsed())
         val step = plan.steps.getOrNull(index)
         handler.removeCallbacks(advance)
-        if (step != null) {
+        if (step != null && !step.open) {
             // Always count from the original start, independently of speech duration.
             val deadline = start + (offset + step.seconds) * 1_000L
             handler.postDelayed(advance, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1L))
@@ -158,14 +170,16 @@ class IntervalTimerService : Service() {
     }
 
     @Suppress("DEPRECATION")
-    private fun notification(russian: Boolean, hasAudio: Boolean, step: String? = null): Notification {
+    private fun notification(russian: Boolean, hasAudio: Boolean, step: String? = null, paused: Boolean = false): Notification {
         val title = step ?: if (hasAudio) {
             if (russian) "Аудио практики" else "Practice audio"
         } else {
             if (russian) "Интервальный таймер" else "Interval timer"
         }
-        val content = if (step != null) {
-            if (russian) "Составная практика" else "Composite practice"
+        val content = if (paused) {
+            if (russian) "Пауза" else "Paused"
+        } else if (step != null) {
+            if (russian) "Занятие идёт" else "Session in progress"
         } else {
             if (russian) "Таймер запущен" else "Timer is running"
         }

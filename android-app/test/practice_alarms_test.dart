@@ -34,6 +34,7 @@ void main() {
     const sounds = MethodChannel('dev.sadhana.diary/sounds');
     final messenger = tester.binding.defaultBinaryMessenger;
     Map<Object?, Object?>? saved;
+    Map<Object?, Object?>? practice;
     MethodCall? preview;
     var pendingOpen = false;
     messenger.setMockMethodCallHandler(database, (call) async {
@@ -54,6 +55,11 @@ void main() {
         case 'entries':
         case 'practiceAlarms':
           return [];
+        case 'savePractice':
+          return practice = {
+            ...call.arguments as Map<Object?, Object?>,
+            'id': 'custom_session',
+          };
         case 'savePracticeAlarm':
           saved = call.arguments as Map<Object?, Object?>;
           return [
@@ -78,6 +84,7 @@ void main() {
       if (call.method == 'permissions') {
         return {'exact': true, 'notifications': true};
       }
+      if (call.method == 'consumeStartSession') return null;
       final open = pendingOpen;
       pendingOpen = false;
       return open;
@@ -97,10 +104,9 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await tap(find.text('History'));
-    await tap(find.text('More'));
-    await tap(find.text('Alarms'));
-    await tap(find.text('Add alarm'));
+    await tap(find.text('Schedule').last);
+    await tap(find.text('New session'));
+    await tap(find.bySemanticsLabel(RegExp('^Session time')));
 
     // The time is turned on the dial: hours first, a turn being the day.
     Offset ring(double turns) {
@@ -117,15 +123,17 @@ void main() {
     expect(find.text('Minutes'), findsOneWidget);
     await tester.tapAt(ring(0.5));
     await tester.pumpAndSettle();
-    expect(find.text('06:30'), findsOneWidget);
+    expect(find.text('06:30'), findsWidgets);
 
     final save = find.widgetWithText(FilledButton, 'Save');
-    await tap(find.text('Every day'));
-    await tap(find.text('Guru Sakash'));
     expect(tester.widget<FilledButton>(save).onPressed, isNull);
-    await tap(find.text('Kirtan'));
-    await tap(find.text('Mon'));
-    await tap(find.text('Wed'));
+    await tap(find.text('Add a practice'));
+    await tap(find.text('Kirtan').last);
+    await tap(find.text('Add a practice'));
+    await tap(find.text('Svadhyaya').last);
+    for (final day in ['Tue', 'Thu', 'Fri', 'Sat', 'Sun']) {
+      await tap(find.text(day));
+    }
     await tap(find.text('Ring duration'));
     expect(find.byType(SimpleDialogOption), findsNWidgets(5));
     await tap(find.text('3 min'));
@@ -136,12 +144,25 @@ void main() {
     expect(preview?.method, 'preview');
     expect(preview?.arguments['id'], 'kalimba');
     await tap(save);
+    expect(practice?['steps'], [
+      {'practiceId': 'kirtan', 'seconds': 600},
+      {'practiceId': 'svadhyaya', 'seconds': 0},
+    ]);
+    expect(practice?['ru'], 'Morning session');
     expect(saved?['minute'], 6 * 60 + 30);
     expect(saved?['weekdays'], 5);
     expect(saved?['enabled'], isTrue);
     expect(saved?['ringMinutes'], 3);
     expect(saved?['sound'], 'kalimba');
-    expect(find.text('Mon, Wed\nGuru Sakash, Kirtan'), findsOneWidget);
+    expect(saved?['practices'], [
+      {
+        'id': 'custom_session',
+        'ru': 'Morning session',
+        'en': 'Morning session',
+      },
+    ]);
+    expect(find.text('Morning session'), findsOneWidget);
+    expect(find.text('Kirtan 10 · Svadhyaya'), findsOneWidget);
 
     pendingOpen = true;
     await messenger.handlePlatformMessage(
@@ -152,7 +173,7 @@ void main() {
       (_) {},
     );
     await tester.pumpAndSettle();
-    expect(find.text('Add alarm'), findsNothing);
+    expect(find.text('New session').hitTestable(), findsNothing);
     expect(
       renderedRingColor(tester, '0.5'),
       regularityColor(5, Brightness.light),

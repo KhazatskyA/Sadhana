@@ -230,14 +230,14 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
         db.beginTransaction()
         try {
             val catalog = practiceOverrides().associateBy { it["id"] }
-            if (practice["archived"] == true || practice["timed"] != true || steps != null) {
+            if (practice["archived"] == true || steps != null) {
                 require(catalog.values.none { it["archived"] != true && id in it.memberIds() })
             }
             if (practice["archived"] != true) {
                 for (member in practice.memberIds()) {
                     val child = catalog[member]
                     require(if (child == null) !member.startsWith("custom_")
-                        else child["archived"] != true && child["timed"] == true && child.memberIds().isEmpty())
+                        else child["archived"] != true && child.memberIds().isEmpty())
                 }
             }
             setSetting("practice:$id", value)
@@ -303,7 +303,14 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
             }
         }
 
-    fun saveComposite(call: MethodCall) {
+    /** Saves one entry per performed step and returns the run that groups them. */
+    /** Whether the session [id] already has entries today. */
+    fun sessionDoneToday(id: String): Boolean = readableDatabase.rawQuery(
+        "SELECT 1 FROM entries WHERE composite_id = ? AND day = ? LIMIT 1",
+        arrayOf(id, dayKey(System.currentTimeMillis(), TimeZone.getDefault()))
+    ).use { it.moveToFirst() }
+
+    fun saveComposite(call: MethodCall): String {
         val parent = requireNotNull(call.argument<String>("practiceId"))
         val entries = requireNotNull(call.argument<List<Map<String, Any?>>>("entries"))
         val run = UUID.randomUUID().toString()
@@ -315,11 +322,12 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
             val members = requireNotNull(readPractice(parent, requireNotNull(setting("practice:$parent")))).memberIds()
             require(entries.isNotEmpty() && entries.size <= members.size)
             // Entries sort by descending timestamp and id. Keep steps in plan order.
+            // A skipped step leaves a gap, so only membership is checked.
             for (index in entries.indices.reversed()) {
                 val entry = MethodCall("save", entries[index])
                 require(entry.argument<Number>("id") == null)
-                require(entry.argument<String>("practice_id") == members[index])
-                require(entry.argument<Int>("rating") in setOf(1, 3, 5, 7, 9))
+                require(entry.argument<String>("practice_id") in members)
+                require(entry.argument<Int>("rating") in 1..9)
                 val duration = requireNotNull(entry.argument<Number>("duration_seconds")).toLong()
                 require(duration >= 0 && duration % 60L == 0L)
                 save(entry, now, zone, parent, run)
@@ -328,6 +336,7 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
         } finally {
             db.endTransaction()
         }
+        return run
     }
 
     fun save(call: MethodCall, now: Long = System.currentTimeMillis(),
@@ -462,7 +471,8 @@ internal fun readPractice(id: String, value: String): Map<String, Any?>? {
                 val item = items.getJSONObject(index)
                 val child = item.getString("practiceId")
                 val seconds = item.getLong("seconds")
-                if (child.isBlank() || child == id || seconds !in 60..Int.MAX_VALUE || seconds % 60L != 0L) return null
+                // 0 seconds: the step lasts until the person moves on («по готовности»).
+                if (child.isBlank() || child == id || seconds !in 0..Int.MAX_VALUE || seconds % 60L != 0L) return null
                 mapOf("practiceId" to child, "seconds" to seconds.toInt())
             }
         }

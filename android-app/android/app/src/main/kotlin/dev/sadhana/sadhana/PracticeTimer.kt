@@ -32,11 +32,38 @@ internal class PracticeTimer(
             "practiceId" to requireNotNull(state.getString("practiceId", null)),
             "elapsed" to elapsed(),
             "wakeSeconds" to wakeSeconds(),
-            "announced" to state.getBoolean("announced", false)
+            "announced" to state.getBoolean("announced", false),
+            "paused" to paused(),
+            "startedWall" to state.getLong("startedWall", 0L),
+            "steps" to plan()?.steps?.map { mapOf("seconds" to it.seconds, "open" to it.open) }
         )
     }
 
     fun plan() = state.getString("plan", null)?.let(CompositePlan::decode)
+
+    fun paused() = state.contains(PAUSED)
+
+    /** Stops the clock: [elapsed] stays where it is until [resume]. */
+    fun pause() {
+        checkNotNull(startedAt()) { "No running timer" }
+        if (!paused()) check(state.edit().putLong(PAUSED, now()).commit())
+    }
+
+    /** Moves the start forward by the pause, so every deadline moves with it. */
+    fun resume(): Long {
+        val start = checkNotNull(startedAt()) { "No running timer" }
+        val pausedAt = state.getLong(PAUSED, -1L)
+        if (pausedAt < 0) return start
+        val moved = start + (now() - pausedAt).coerceAtLeast(0)
+        check(state.edit().remove(PAUSED).putLong("startedAt", moved).commit())
+        return moved
+    }
+
+    /** Ends the current step of the plan now. */
+    fun skip() {
+        val plan = checkNotNull(plan()) { "No plan" }
+        check(state.edit().putString("plan", plan.skip(elapsed()).encode()).commit())
+    }
 
     fun announcedStep() = state.getInt("announcedStep", -1)
 
@@ -52,6 +79,7 @@ internal class PracticeTimer(
             .putString("practiceId", practiceId)
             .putString("plan", plan?.encode())
             .putLong("startedAt", startedAt)
+            .putLong("startedWall", System.currentTimeMillis())
             .putInt("boot", bootCount())
             .apply { if (wakeSeconds != null) putLong(WAKE, wakeSeconds) }
             .commit())
@@ -73,7 +101,8 @@ internal class PracticeTimer(
     fun elapsed(): Long {
         check(state.contains("startedAt")) { "No running timer" }
         // Includes deep sleep; independent of callbacks, wall clock and time zone changes.
-        return ((now() - state.getLong("startedAt", 0L)) / 1_000)
+        val until = if (paused()) state.getLong(PAUSED, now()) else now()
+        return ((until - state.getLong("startedAt", 0L)) / 1_000)
             .coerceAtLeast(0)
     }
 
@@ -83,5 +112,6 @@ internal class PracticeTimer(
 
     private companion object {
         const val WAKE = "wakeSeconds"
+        const val PAUSED = "pausedAt"
     }
 }

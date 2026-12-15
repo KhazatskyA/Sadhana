@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'backup_screen.dart';
@@ -79,7 +80,7 @@ class _SadhanaAppState extends State<SadhanaApp> {
   );
 }
 
-enum DiaryTab { today, history, progress, more }
+enum DiaryTab { today, schedule, progress, more }
 
 class DiaryHome extends StatefulWidget {
   const DiaryHome({
@@ -113,8 +114,11 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
   late final _catalog = {...widget.preferences.catalog};
   DateTime _day = calendarDay(DateTime.now());
   bool _showYesterday = false;
-  late Future<List<DiaryDay>> _days = widget.store.days();
   late Future<DiaryProgress> _progress = widget.store.progress(_day);
+  List<PracticeAlarm> _alarms = const [];
+
+  /// «Записи за сегодня» start folded on every launch.
+  final Set<TodaySection> _folded = {TodaySection.entries};
   late final Timer _dateCheck;
   int _alarmOpens = 0;
   bool _timerMayBeDetached = false;
@@ -132,13 +136,99 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
       if (call.method == 'openToday') await _openTodayFromAlarm();
     });
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await _loadAlarms();
       if (!await _openTodayFromAlarm() && mounted && _alarmOpens == 0) {
         await _restoreTimer();
       }
     });
   }
 
+  Future<void> _loadAlarms() async {
+    try {
+      final alarms = await const PracticeAlarmStore().change('practiceAlarms');
+      if (!mounted) return;
+      setState(() => _alarms = alarms);
+      await _migrateAlarms();
+    } on PlatformException {
+      // Today still works; the schedule shows nothing until it loads.
+    } on MissingPluginException {
+      // Widget tests without the alarm channel.
+    }
+  }
+
+  /// Reminders from before the schedule (any practices, not one session)
+  /// become sessions of those practices.
+  Future<void> _migrateAlarms() async {
+    for (final alarm in _alarms) {
+      final ids = alarm.practiceIds;
+      if (ids.length == 1 && _catalog[ids.single]?.isComposite == true) {
+        continue;
+      }
+      final steps = <PracticeStep>[];
+      for (final id in ids) {
+        final practice = _catalog[id];
+        if (practice == null || practice.archived) continue;
+        if (practice.isComposite) {
+          steps.addAll(practice.steps);
+        } else {
+          final settings =
+              _timerSettings[id] ??
+              widget.preferences.defaultTimerSettings(practice);
+          steps.add(
+            PracticeStep(id, practice.timed ? settings.wakeMinutes * 60 : 0),
+          );
+        }
+      }
+      if (steps.isEmpty) continue;
+      final clock =
+          '${alarm.minute ~/ 60}:${(alarm.minute % 60).toString().padLeft(2, '0')}';
+      final saved = await widget.store.savePractice(
+        Practice(
+          '',
+          'Занятие $clock',
+          'Session $clock',
+          timed: true,
+          steps: steps,
+        ),
+      );
+      final alarms = await const PracticeAlarmStore().change(
+        'savePracticeAlarm',
+        {
+          'id': alarm.id,
+          'minute': alarm.minute,
+          'weekdays': alarm.weekdays,
+          'enabled': alarm.enabled,
+          'ringMinutes': alarm.ringMinutes,
+          'sound': alarm.sound,
+          'practices': [
+            {'id': saved.id, 'ru': saved.ru, 'en': saved.en},
+          ],
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        _catalog[saved.id] = saved;
+        _alarms = alarms;
+      });
+    }
+  }
+
   Future<bool> _openTodayFromAlarm() async {
+    final session = await PracticeAlarmStore.navigation.invokeMethod<Object?>(
+      'consumeStartSession',
+    );
+    if (!mounted) return false;
+    final practice = session is String ? _catalog[session] : null;
+    if (practice != null && practice.isComposite) {
+      _alarmOpens++;
+      Navigator.of(context).popUntil((route) => route.isFirst);
+      setState(() {
+        _tab = DiaryTab.today;
+        _showYesterday = false;
+      });
+      await _openComposite(practice, manual: false, autostart: true);
+      return true;
+    }
     final openToday = await PracticeAlarmStore.navigation.invokeMethod<bool>(
       'consumeOpenToday',
     );
@@ -210,7 +300,6 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
     final today = calendarDay(DateTime.now());
     if (today != _day) _showYesterday = false;
     _day = today;
-    _days = widget.store.days();
     _progress = widget.store.progress(_day);
   });
 
@@ -306,18 +395,66 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _showAlarms() async {
-    await Navigator.of(context).push<void>(
+  List<ScheduledSession> get _sessions => scheduledSessions(_catalog, _alarms);
+
+  Future<void> _editSession(ScheduledSession? session) async {
+    final edit = await Navigator.of(context).push<SessionEdit>(
       MaterialPageRoute(
-        builder: (_) => PracticeAlarmsScreen(catalog: _catalog),
+        builder: (_) => SessionEditor(
+          session: session,
+          catalog: _catalog,
+          store: widget.store,
+        ),
       ),
     );
-    if (mounted) {
-      setState(() {
-        _progress = widget.store.progress(_day);
-      });
+    if (!mounted || edit == null) return;
+    setState(() {
+      if (edit.practice case final practice?) _catalog[practice.id] = practice;
+      if (edit.alarms case final alarms?) _alarms = alarms;
+      _progress = widget.store.progress(_day);
+    });
+    if (edit.start && edit.practice != null) {
+      await _openComposite(edit.practice!, manual: false, autostart: true);
     }
   }
+
+  Future<void> _switchSession(ScheduledSession session, bool on) async {
+    final alarm = session.alarm;
+    if (alarm == null) return _editSession(session);
+    try {
+      final alarms = await const PracticeAlarmStore().change(
+        'setPracticeAlarmEnabled',
+        {'id': alarm.id, 'enabled': on},
+      );
+      if (!mounted) return;
+      setState(() {
+        _alarms = alarms;
+        _progress = widget.store.progress(_day);
+      });
+    } on PlatformException {
+      if (mounted) showStorageError(context);
+    }
+  }
+
+  Future<void> _showHistory() => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) => Scaffold(
+        appBar: AppBar(
+          title: OneLine(Text(context.textFor('История', 'History'))),
+        ),
+        body: AsyncContent(
+          future: widget.store.days(),
+          onRetry: _refresh,
+          builder: (days) => HistoryScreen(
+            days: days,
+            catalog: _catalog,
+            store: widget.store,
+            onChange: _refresh,
+          ),
+        ),
+      ),
+    ),
+  );
 
   Future<void> _showSettings() => Navigator.of(
     context,
@@ -328,6 +465,7 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
     required bool manual,
     DateTime? day,
     int? initialElapsed,
+    bool autostart = false,
   }) async {
     if (_compositeOpen) return;
     if (practice.steps.any(
@@ -356,6 +494,9 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
             manual: manual,
             day: day,
             initialElapsed: initialElapsed,
+            autostart: autostart,
+            onPlanChanged: (practice) =>
+                setState(() => _catalog[practice.id] = practice),
             settingsFor: (member) =>
                 _timerSettings[member.id] ??
                 widget.preferences.defaultTimerSettings(member),
@@ -451,7 +592,7 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
       return AppBar(
         title: OneLine(
           Text(switch (_tab) {
-            DiaryTab.history => context.textFor('История', 'History'),
+            DiaryTab.schedule => context.textFor('Расписание', 'Schedule'),
             DiaryTab.progress => context.textFor('Прогресс', 'Progress'),
             _ => context.textFor('Ещё', 'More'),
           }),
@@ -547,18 +688,27 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
                 onTimer: _openTimer,
                 onPracticeEntries: _showPracticeEntries,
                 onEntry: _showEntry,
+                sessions: [
+                  for (final session in _sessions)
+                    if (session.isOn(day)) session,
+                ],
+                folded: _folded,
+                onFold: (section) => setState(() {
+                  if (!_folded.remove(section)) _folded.add(section);
+                }),
+                onSchedule: () => setState(() => _tab = DiaryTab.schedule),
+                onSession: (practice) => isYesterday
+                    ? _openComposite(practice, manual: true, day: day)
+                    : _openComposite(practice, manual: false),
+                onHistory: _showHistory,
               );
             },
           ),
-          AsyncContent(
-            future: _days,
-            onRetry: _refresh,
-            builder: (days) => HistoryScreen(
-              days: days,
-              catalog: _catalog,
-              store: widget.store,
-              onChange: _refresh,
-            ),
+          ScheduleScreen(
+            sessions: _sessions,
+            catalog: _catalog,
+            onEdit: _editSession,
+            onSwitch: _switchSession,
           ),
           AsyncContent(
             future: _progress,
@@ -573,7 +723,7 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
           ),
           MoreScreen(
             onCatalog: _showCatalog,
-            onAlarms: _showAlarms,
+            onHistory: _showHistory,
             onSounds: _showSettings,
             onLanguage: _setLanguage,
             themeMode: widget.themeMode,
@@ -597,8 +747,8 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
               label: context.textFor('Сегодня', 'Today'),
             ),
             NavigationDestination(
-              icon: const DoodleIcon(Doodle.calendar),
-              label: context.textFor('История', 'History'),
+              icon: const DoodleIcon(Doodle.alarm),
+              label: context.textFor('Расписание', 'Schedule'),
             ),
             NavigationDestination(
               icon: const DoodleIcon(Doodle.sprout),

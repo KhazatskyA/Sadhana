@@ -5,9 +5,14 @@ import org.json.JSONObject
 
 /** Immutable snapshot shared by the activity and the alarm receiver. */
 internal class CompositePlan(val russian: Boolean, val steps: List<Step>) {
-    data class Step(val id: String, val title: String, val seconds: Int, val interval: Long?) {
+    /**
+     * An [open] step has no length: it lasts until the person moves on. A step
+     * cut short by «Дальше» keeps the seconds it actually took, possibly 0.
+     */
+    data class Step(val id: String, val title: String, val seconds: Int, val interval: Long?, val open: Boolean = false) {
         init {
-            require(id.isNotBlank() && title.isNotBlank() && seconds > 0 && seconds % 60 == 0)
+            require(id.isNotBlank() && title.isNotBlank() && seconds >= 0)
+            require(!open || seconds == 0)
             require(interval == null || interval in 1..IntervalTickWave.MAX_INTERVAL_SECONDS)
         }
     }
@@ -19,7 +24,7 @@ internal class CompositePlan(val russian: Boolean, val steps: List<Step>) {
     fun position(elapsed: Long): Position {
         var offset = 0L
         for ((index, step) in steps.withIndex()) {
-            if (elapsed < offset + step.seconds) return Position(index, offset)
+            if (step.open || elapsed < offset + step.seconds) return Position(index, offset)
             offset += step.seconds
         }
         return Position(steps.size, offset)
@@ -32,12 +37,26 @@ internal class CompositePlan(val russian: Boolean, val steps: List<Step>) {
                 else "The final practice, $last, is complete."
         }
         val name = steps[index].title
+        if (steps[index].open) {
+            return if (russian) "Начинаем практику «$name». Когда закончите, нажмите «Дальше»."
+                else "Starting $name. Tap Next when you are done."
+        }
         return if (russian) "Начинаем практику «$name»." else "Starting $name."
+    }
+
+    /** Ends the current step now, [elapsed] seconds after the start. */
+    fun skip(elapsed: Long): CompositePlan {
+        val (index, offset) = position(elapsed)
+        if (index >= steps.size) return this
+        val taken = (elapsed - offset).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+        return CompositePlan(russian, steps.mapIndexed { i, step ->
+            if (i == index) step.copy(seconds = taken, open = false) else step
+        })
     }
 
     fun encode(): String = JSONObject().put("russian", russian).put("steps", JSONArray(steps.map {
         JSONObject().put("id", it.id).put("title", it.title)
-            .put("seconds", it.seconds).put("interval", it.interval)
+            .put("seconds", it.seconds).put("interval", it.interval).put("open", it.open)
     })).toString()
 
     companion object {
@@ -47,7 +66,7 @@ internal class CompositePlan(val russian: Boolean, val steps: List<Step>) {
             return CompositePlan(plan.getBoolean("russian"), List(items.length()) {
                 val item = items.getJSONObject(it)
                 Step(item.getString("id"), item.getString("title"), item.getInt("seconds"),
-                    item.optLong("interval").takeIf { seconds -> seconds > 0 })
+                    item.optLong("interval").takeIf { seconds -> seconds > 0 }, item.optBoolean("open"))
             })
         }
     }

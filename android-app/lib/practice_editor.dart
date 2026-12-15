@@ -323,26 +323,6 @@ class _PracticeEditorState extends State<PracticeEditor> {
                     ),
                   ),
                 ),
-                if (widget.practice == null && widget.catalog.isNotEmpty)
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      context.textFor(
-                        'Составная практика',
-                        'Composite practice',
-                      ),
-                    ),
-                    subtitle: Text(
-                      context.textFor(
-                        'Несколько практик с общим таймером',
-                        'Run several practices in sequence',
-                      ),
-                    ),
-                    value: _composite,
-                    onChanged: _saving
-                        ? null
-                        : (value) => setState(() => _composite = value),
-                  ),
                 if (_composite) ...[
                   SectionLabel(context.textFor('Этапы', 'Steps')),
                   for (var index = 0; index < _steps.length; index++)

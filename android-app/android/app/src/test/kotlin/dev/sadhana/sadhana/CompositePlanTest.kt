@@ -29,6 +29,16 @@ class CompositePlanTest {
 
     @Test(expected = IllegalArgumentException::class)
     fun invalidDurationIsRejected() {
-        first.copy(seconds = 0)
+        first.copy(seconds = -1)
+    }
+
+    @Test fun openStepsWaitAndSkipKeepsTheTimeTaken() {
+        val open = CompositePlan(true, listOf(first, CompositePlan.Step("c", "Свадхьяя", 0, null, open = true), first))
+        assertEquals(CompositePlan.Position(1, 60), open.position(10_000))
+        assertTrue(open.announcement(1).contains("Дальше"))
+        val skipped = open.skip(100)
+        assertEquals(40, skipped.steps[1].seconds)
+        assertEquals(CompositePlan.Position(2, 100), skipped.position(100))
+        assertEquals(skipped.steps, CompositePlan.decode(skipped.encode()).steps)
     }
 }

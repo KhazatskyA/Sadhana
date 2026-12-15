@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'craft.dart';
 import 'dial.dart';
 import 'diary.dart';
 import 'diary_editor.dart';
@@ -11,42 +12,58 @@ import 'number_picker.dart';
 import 'rating_picker.dart';
 import 'ui.dart';
 
-/// Manual logging uses the full plan. A stopped clock includes only the
-/// completed prefix and the elapsed portion of the current step.
-List<PracticeStep> performedSteps(List<PracticeStep> plan, int? elapsed) {
-  if (elapsed == null) return plan;
-  var remaining = elapsed;
-  final performed = <PracticeStep>[];
-  for (final step in plan) {
-    if (remaining == 0 && performed.isNotEmpty) break;
-    performed.add(
-      PracticeStep(step.practiceId, math.min(step.seconds, remaining)),
-    );
-    if (remaining <= step.seconds) break;
-    remaining -= step.seconds;
-  }
-  return performed;
+/// One step of a running session as the clock sees it: [open] steps last
+/// until «Дальше»; a step ended early keeps the seconds it took.
+class SessionStep {
+  const SessionStep(this.seconds, {this.open = false});
+
+  final int seconds;
+  final bool open;
+
+  static List<SessionStep> fromSession(Object? items) => [
+    for (final item in (items as List? ?? const []).cast<Map>())
+      SessionStep(item['seconds'] as int, open: item['open'] == true),
+  ];
 }
 
-class _StepEntry {
-  _StepEntry(this.practice, int seconds) : minutes = roundedMinutes(seconds);
-  final Practice practice;
-  int minutes;
-  int rating = defaultRating;
-  int? amount;
+/// Where [elapsed] seconds fall in [steps]: the step index (steps.length
+/// once all are over) and the second that step started at.
+({int index, int offset}) sessionPosition(
+  List<SessionStep> steps,
+  int elapsed,
+) {
+  var offset = 0;
+  for (final (index, step) in steps.indexed) {
+    if (step.open || elapsed < offset + step.seconds) {
+      return (index: index, offset: offset);
+    }
+    offset += step.seconds;
+  }
+  return (index: steps.length, offset: offset);
+}
 
-  Map<String, Object?> row(DateTime? day, bool measured) => {
-    'practice_id': practice.id,
-    if (day != null) 'day': dayKey(day),
-    'duration_seconds': minutes * 60,
-    'measured': measured,
-    'rating': rating,
-    if (practice.metric == PointsSource.kilometers) 'distance_km': amount,
-    if (practice.metric == PointsSource.quantity) ...{
-      'quantity': amount,
-      'unit_label': practice.unitLabel,
-    },
-  };
+/// Seconds each step took, for the steps that were reached; the rest are
+/// null. Without a clock ([elapsed] null) every step counts as planned.
+List<int?> performedSeconds(List<SessionStep> steps, int? elapsed) {
+  if (elapsed == null) return [for (final step in steps) step.seconds];
+  final (:index, :offset) = sessionPosition(steps, elapsed);
+  return [
+    for (final (i, step) in steps.indexed)
+      i < index
+          ? step.seconds
+          : i == index
+          ? elapsed - offset
+          : null,
+  ];
+}
+
+/// A saved step of the finished session and where it stands in the plan.
+class _Done {
+  _Done(this.step, this.practice, this.entry);
+
+  final int step;
+  final Practice practice;
+  DiaryEntry entry;
 }
 
 class CompositeScreen extends StatefulWidget {
@@ -56,18 +73,27 @@ class CompositeScreen extends StatefulWidget {
     required this.store,
     required this.manual,
     required this.settingsFor,
+    this.onPlanChanged,
     this.day,
     this.initialElapsed,
+    this.autostart = false,
     super.key,
   });
 
   final Practice practice;
   final Map<String, Practice> catalog;
   final DiaryStore store;
+
+  /// Logged without the clock: the plan is saved as it is and the summary
+  /// opens at once.
   final bool manual;
   final TimerSettings Function(Practice) settingsFor;
+  final ValueChanged<Practice>? onPlanChanged;
   final DateTime? day;
   final int? initialElapsed;
+
+  /// Starts the clock as soon as the screen opens (from the alarm).
+  final bool autostart;
 
   @override
   State<CompositeScreen> createState() => _CompositeScreenState();
@@ -75,21 +101,30 @@ class CompositeScreen extends StatefulWidget {
 
 class _CompositeScreenState extends State<CompositeScreen>
     with WidgetsBindingObserver {
-  late final _plan = widget.practice.steps;
-  late final _total = widget.practice.totalSeconds;
+  late Practice _practice = widget.practice;
+  late List<SessionStep> _steps = [
+    for (final step in _practice.steps)
+      SessionStep(step.seconds, open: step.seconds == 0),
+  ];
   late int _elapsed = widget.initialElapsed ?? 0;
   late bool _running = widget.initialElapsed != null;
+  bool _paused = false;
   bool _busy = false;
   bool _reading = false;
   Timer? _pulse;
-  List<_StepEntry>? _entries;
+  List<_Done>? _done;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (widget.manual) _entries = _drafts(null);
-    if (_running) _watch();
+    if (widget.manual) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _record(null, null));
+    } else if (_running) {
+      _watch();
+    } else {
+      _attach();
+    }
   }
 
   @override
@@ -99,10 +134,24 @@ class _CompositeScreenState extends State<CompositeScreen>
     super.dispose();
   }
 
-  List<_StepEntry> _drafts(int? seconds) => [
-    for (final step in performedSteps(_plan, seconds))
-      _StepEntry(widget.catalog[step.practiceId]!, step.seconds),
-  ];
+  /// A session already running for this set takes over the screen.
+  Future<void> _attach() async {
+    try {
+      final session = await widget.store.timerSession();
+      if (!mounted) return;
+      if (session != null && session['practiceId'] == _practice.id) {
+        setState(() => _running = true);
+        _apply(session);
+        _watch();
+      } else if (widget.autostart && session == null) {
+        await _start();
+      }
+    } on PlatformException {
+      // Preview stays; «Начать» reports a real problem.
+    } on MissingPluginException {
+      // Widget tests run without the platform side.
+    }
+  }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) => _watch();
@@ -117,20 +166,34 @@ class _CompositeScreenState extends State<CompositeScreen>
     _pulse = Timer.periodic(const Duration(milliseconds: 250), (_) => _poll());
   }
 
+  void _apply(Map<Object?, Object?> session) {
+    final steps = SessionStep.fromSession(session['steps']);
+    setState(() {
+      _elapsed = session['elapsed'] as int;
+      _paused = session['paused'] == true;
+      if (steps.length == _steps.length) _steps = steps;
+    });
+  }
+
   Future<void> _poll() async {
     if (_reading || _busy || !_running) return;
     _reading = true;
     try {
-      final seconds = await widget.store.timerElapsed();
+      final session = await widget.store.timerSession();
       if (!mounted || !_running || _busy) return;
-      if (seconds != _elapsed) setState(() => _elapsed = seconds);
-      if (seconds >= _total) {
+      if (session == null) {
+        // Finished elsewhere: nothing more to show.
+        Navigator.pop(context, true);
+        return;
+      }
+      _apply(session);
+      final position = sessionPosition(_steps, _elapsed);
+      if (position.index == _steps.length) {
         // Wait for the final spoken message, with a fallback if Android
         // terminated playback or the speech engine failed to call back.
         final ready =
-            seconds >= _total + 18 ||
-            (await widget.store.timerSession())?['announced'] == true;
-        if (ready && mounted && _running && !_busy) await _stop();
+            session['announced'] == true || _elapsed >= position.offset + 18;
+        if (ready) await _finish();
       }
     } on PlatformException {
       // The next pulse retries after a transient channel error.
@@ -145,6 +208,7 @@ class _CompositeScreenState extends State<CompositeScreen>
     return {
       ...step.toMap(),
       'title': context.practiceTitle(member),
+      'open': step.seconds == 0,
       if (member.supportsTicks && settings.ticksEnabled)
         'intervalSeconds': settings.intervalSeconds,
     };
@@ -155,14 +219,17 @@ class _CompositeScreenState extends State<CompositeScreen>
     setState(() => _busy = true);
     try {
       await widget.store.startTimer(
-        practiceId: widget.practice.id,
+        practiceId: _practice.id,
         intervalSeconds: null,
         wakeSeconds: null,
         russian: context.russian,
-        steps: _plan.map(_timerStep).toList(),
+        steps: _practice.steps.map(_timerStep).toList(),
       );
       if (!mounted) return;
-      setState(() => _running = true);
+      setState(() {
+        _running = true;
+        _elapsed = 0;
+      });
       _watch();
     } on PlatformException catch (error) {
       if (!mounted) return;
@@ -176,21 +243,13 @@ class _CompositeScreenState extends State<CompositeScreen>
     }
   }
 
-  Future<void> _stop({bool discard = false}) async {
-    if (!_running || _busy) return;
+  Future<void> _control(String method) async {
+    if (_busy || !_running) return;
     setState(() => _busy = true);
     try {
-      final elapsed = await widget.store.finishTimer();
-      if (!mounted) return;
-      _pulse?.cancel();
-      if (discard) {
-        Navigator.pop(context, false);
-        return;
-      }
-      setState(() {
-        _running = false;
-        _entries = _drafts(elapsed);
-      });
+      await widget.store.timerControl(method);
+      final session = await widget.store.timerSession();
+      if (mounted && session != null) _apply(session);
     } on PlatformException {
       if (mounted) showTimerError(context);
     } finally {
@@ -198,36 +257,191 @@ class _CompositeScreenState extends State<CompositeScreen>
     }
   }
 
-  Future<void> _cancel() async {
-    if (_busy) return;
+  /// Stops the clock and writes what was done to the diary.
+  Future<void> _finish() async {
+    if (!_running || _busy) return;
     setState(() => _busy = true);
-    final discard = await confirmDestructive(
-      context,
-      title: context.textFor('Отменить выполнение?', 'Discard this session?'),
-      message: context.textFor(
-        'Ни один этап не сохранится в дневнике.',
-        'No steps will be saved to the diary.',
-      ),
-      confirm: context.textFor('Не сохранять', 'Discard'),
-    );
-    if (!mounted) return;
-    setState(() => _busy = false);
-    if (!discard) return;
-    if (_running) {
-      await _stop(discard: true);
-    } else {
-      Navigator.pop(context, false);
+    try {
+      final session = await widget.store.timerSession();
+      final elapsed = await widget.store.finishTimer();
+      if (!mounted) return;
+      _pulse?.cancel();
+      final steps = SessionStep.fromSession(session?['steps']);
+      if (steps.length == _steps.length) _steps = steps;
+      final wall = session?['startedWall'] as int? ?? 0;
+      _running = false;
+      _busy = false;
+      await _record(
+        elapsed,
+        wall > 0
+            ? calendarDay(DateTime.fromMillisecondsSinceEpoch(wall))
+            : null,
+      );
+    } on PlatformException {
+      if (mounted) {
+        setState(() => _busy = false);
+        showTimerError(context);
+      }
     }
   }
 
-  Future<void> _save() async {
-    if (_busy) return;
+  Future<void> _confirmFinish() async {
+    final finish = await confirmDestructive(
+      context,
+      title: context.textFor('Завершить занятие сейчас?', 'Finish now?'),
+      message: context.textFor(
+        'Пройденные практики сохранятся в дневнике.',
+        'The practices done so far are saved to the diary.',
+      ),
+      confirm: context.textFor('Завершить', 'Finish'),
+    );
+    if (finish && mounted) await _finish();
+  }
+
+  /// Saves one entry per performed step, rated [defaultRating], and opens
+  /// the summary for corrections.
+  Future<void> _record(int? elapsed, DateTime? started) async {
+    setState(() => _busy = true);
+    final seconds = performedSeconds(_steps, elapsed);
+    final today = calendarDay(DateTime.now());
+    final day =
+        widget.day ?? (started != null && started != today ? started : null);
+    final rows = <Map<String, Object?>>[];
+    final indexes = <int>[];
+    for (final (index, step) in _practice.steps.indexed) {
+      final taken = seconds[index];
+      if (taken == null) continue;
+      // A step skipped at once is no practice.
+      if (elapsed != null && taken < 30) continue;
+      final member = widget.catalog[step.practiceId]!;
+      indexes.add(index);
+      rows.add({
+        'practice_id': member.id,
+        if (day != null) 'day': dayKey(day),
+        'duration_seconds': roundedMinutes(taken) * 60,
+        'measured': elapsed != null,
+        'rating': defaultRating,
+      });
+    }
+    try {
+      if (rows.isEmpty) {
+        if (mounted) Navigator.pop(context, false);
+        return;
+      }
+      final run = await widget.store.saveComposite(_practice.id, rows);
+      final key = dayKey(day ?? today);
+      final saved =
+          (await widget.store.entries(
+              DateTime.parse('${key}T00:00:00Z'),
+              DateTime.parse('${key}T00:00:00Z'),
+            )).where((entry) => entry.runId == run).toList()
+            ..sort((a, b) => b.id.compareTo(a.id));
+      if (!mounted) return;
+      setState(() {
+        _done = [
+          for (final (i, entry) in saved.indexed)
+            _Done(
+              indexes[math.min(i, indexes.length - 1)],
+              widget.catalog[entry.practiceId]!,
+              entry,
+            ),
+        ];
+        _busy = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      showStorageError(context, error);
+    }
+  }
+
+  Future<void> _deleteAll() async {
+    final done = _done;
+    if (done == null || _busy) return;
+    if (!await confirmDestructive(
+          context,
+          title: context.textFor(
+            'Удалить записи занятия?',
+            'Delete these entries?',
+          ),
+          message: context.textFor(
+            'Все практики этого занятия пропадут из дневника.',
+            'Every practice of this session leaves the diary.',
+          ),
+          confirm: context.textFor('Удалить', 'Delete'),
+        ) ||
+        !mounted) {
+      return;
+    }
     setState(() => _busy = true);
     try {
-      await widget.store.saveComposite(widget.practice.id, [
-        for (final entry in _entries!) entry.row(widget.day, !widget.manual),
-      ]);
+      for (final item in done) {
+        await widget.store.delete(item.entry);
+      }
       if (mounted) Navigator.pop(context, true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      showStorageError(context, error);
+    }
+  }
+
+  Future<void> _edit(_Done item) async {
+    final planned = _practice.steps[item.step].seconds;
+    final result = await showModalBottomSheet<_StepEdit>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (_) => _StepSheet(item: item, plannedSeconds: planned),
+    );
+    if (result == null || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final entry = item.entry;
+      await widget.store.save(
+        practice: item.practice,
+        editing: entry,
+        rating: result.rating,
+        durationMinutes: result.minutes,
+        measured: entry.measured,
+        distance: item.practice.metric == PointsSource.kilometers
+            ? result.amount
+            : entry.distance,
+        quantity: item.practice.metric == PointsSource.quantity
+            ? result.amount
+            : entry.quantity,
+        unitLabel: item.practice.unitLabel ?? entry.unitLabel,
+        comment: result.comment,
+      );
+      if (result.makePlan && result.minutes != null && result.minutes! > 0) {
+        final steps = [..._practice.steps];
+        steps[item.step] = PracticeStep(
+          steps[item.step].practiceId,
+          result.minutes! * 60,
+        );
+        final saved = await widget.store.savePractice(
+          Practice(
+            _practice.id,
+            _practice.ru,
+            _practice.en,
+            timed: true,
+            steps: steps,
+          ),
+        );
+        _practice = saved;
+        widget.onPlanChanged?.call(saved);
+      }
+      final key = item.entry.day;
+      final fresh = (await widget.store.entries(
+        DateTime.parse('${key}T00:00:00Z'),
+        DateTime.parse('${key}T00:00:00Z'),
+      )).where((e) => e.id == entry.id).firstOrNull;
+      if (!mounted) return;
+      setState(() {
+        if (fresh != null) item.entry = fresh;
+        _busy = false;
+      });
     } catch (error) {
       if (!mounted) return;
       setState(() => _busy = false);
@@ -237,169 +451,545 @@ class _CompositeScreenState extends State<CompositeScreen>
 
   @override
   Widget build(BuildContext context) {
-    final entries = _entries;
-    final preview = entries == null && !_running;
-    return PopScope<bool>(
-      canPop: preview && !_busy,
-      onPopInvokedWithResult: (popped, _) {
-        if (!popped && !preview) _cancel();
-      },
+    final done = _done;
+    final title = OneLine(Text(context.practiceTitle(_practice)));
+    if (done != null) return _summary(done);
+    if (widget.manual) {
+      return Scaffold(
+        appBar: AppBar(title: title),
+        body: const BusyIndicator(),
+      );
+    }
+    final running = _running;
+    return PopScope(
+      // While the clock runs, leaving the screen keeps the session going.
+      canPop: !_busy,
       child: Scaffold(
         appBar: AppBar(
-          title: OneLine(Text(context.practiceTitle(widget.practice))),
+          title: title,
+          actions: [
+            if (running)
+              TextButton(
+                onPressed: _busy ? null : _confirmFinish,
+                child: Text(context.textFor('Завершить', 'Finish')),
+              ),
+            const SizedBox(width: Space.xs),
+          ],
         ),
         bottomNavigationBar: BottomActionBar(
-          children: [
-            if (!preview)
-              OutlinedButton(
-                onPressed: _busy ? null : _cancel,
-                child: Text(context.textFor('Отмена', 'Cancel')),
-              ),
-            FilledButton(
-              onPressed: _busy
-                  ? null
-                  : preview
-                  ? _start
-                  : _running
-                  ? _stop
-                  : _save,
-              child: Text(
-                preview
-                    ? context.textFor('Старт', 'Start')
-                    : _running
-                    ? context.textFor('Стоп', 'Stop')
-                    : context.textFor('Сохранить', 'Save'),
-              ),
-            ),
-          ],
+          children: running
+              ? [
+                  OutlinedButton.icon(
+                    onPressed: _busy
+                        ? null
+                        : () => _control(_paused ? 'resume' : 'pause'),
+                    icon: Icon(
+                      _paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                    ),
+                    label: Text(
+                      _paused
+                          ? context.textFor('Продолжить', 'Resume')
+                          : context.textFor('Пауза', 'Pause'),
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _busy || _paused ? null : () => _control('next'),
+                    icon: const Icon(Icons.skip_next_rounded),
+                    label: Text(context.textFor('Дальше', 'Next')),
+                  ),
+                ]
+              : [
+                  OutlinedButton(
+                    onPressed: _busy
+                        ? null
+                        : () => Navigator.of(context).pushReplacement(
+                            MaterialPageRoute<bool>(
+                              builder: (_) => CompositeScreen(
+                                practice: _practice,
+                                catalog: widget.catalog,
+                                store: widget.store,
+                                manual: true,
+                                settingsFor: widget.settingsFor,
+                                onPlanChanged: widget.onPlanChanged,
+                                day: widget.day,
+                              ),
+                            ),
+                          ),
+                    child: Text(context.textFor('Без таймера', 'No timer')),
+                  ),
+                  FilledButton.icon(
+                    onPressed: _busy ? null : _start,
+                    icon: const Icon(Icons.play_arrow_rounded),
+                    label: Text(context.textFor('Начать', 'Start')),
+                  ),
+                ],
         ),
         body: SafeArea(
           top: false,
           bottom: false,
-          child: entries == null ? _timer() : _review(entries),
+          child: running ? _clock() : _plan(),
         ),
       ),
     );
   }
 
-  Widget _timer() {
-    var index = 0;
-    var left = _elapsed;
-    while (index < _plan.length - 1 && left >= _plan[index].seconds) {
-      left -= _plan[index].seconds;
-      index++;
-    }
-    final current = _plan[index];
-    final remaining = math.max(0, current.seconds - left);
-    final clock =
-        '${(remaining ~/ 60).toString().padLeft(2, '0')}:${(remaining % 60).toString().padLeft(2, '0')}';
-    final title = context.practiceTitle(widget.catalog[current.practiceId]!);
-    final side = math.min(272.0, MediaQuery.sizeOf(context).width * .68);
+  Widget _stepList({int? current}) => Sheet(
+    padding: const EdgeInsets.symmetric(horizontal: Space.m),
+    child: Column(
+      children: [
+        for (final (i, step) in _practice.steps.indexed)
+          _PlanRow(
+            number: i + 1,
+            practice: widget.catalog[step.practiceId]!,
+            seconds: current != null && i < current
+                ? _steps[i].seconds
+                : step.seconds,
+            state: current == null
+                ? _RowState.plan
+                : i < current
+                ? _RowState.done
+                : i == current
+                ? _RowState.current
+                : _RowState.plan,
+            last: i == _practice.steps.length - 1,
+          ),
+      ],
+    ),
+  );
+
+  Widget _plan() {
+    final theme = Theme.of(context);
+    final total = _practice.totalSeconds ~/ 60;
+    final now = DateTime.now().add(Duration(minutes: total));
     return ListView(
-      key: ValueKey(_running ? 'running' : 'plan'),
+      key: const ValueKey('plan'),
       padding: Space.page,
       children: [
         PageHeading(
-          remaining == 0
-              ? context.textFor('Практика завершена', 'Practice complete')
-              : _running
-              ? title
-              : context.textFor('План занятия', 'Session plan'),
-          detail: _running
-              ? context.textFor(
-                  'Этап ${index + 1} из ${_plan.length}',
-                  'Step ${index + 1} of ${_plan.length}',
-                )
-              : context.minutesText(_total ~/ 60),
+          context.textFor('План занятия', 'Session plan'),
+          detail: total == 0 ? null : context.minutesText(total),
         ),
-        if (_running) ...[
-          const SizedBox(height: Space.l),
-          Center(
-            child: DialFace(
-              side: side,
-              arc: remaining / current.seconds,
-              child: SizedBox(
-                width: side * .62,
-                child: FittedBox(child: HandNumber(clock, size: 60)),
-              ),
+        const SizedBox(height: Space.m),
+        _stepList(),
+        if (total > 0) ...[
+          const SizedBox(height: Space.m),
+          Text(
+            context.textFor(
+              'Если начать сейчас, закончится в ${TimeOfDay.fromDateTime(now).format(context)}.',
+              'Started now, it ends at ${TimeOfDay.fromDateTime(now).format(context)}.',
+            ),
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
-          const SizedBox(height: Space.l),
         ],
-        for (final (i, step) in _plan.indexed)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: i < index
-                ? const Icon(Icons.check_rounded)
-                : HandNumber('${i + 1}', size: 28),
-            selected: _running && i == index,
-            title: Text(
-              context.practiceTitle(widget.catalog[step.practiceId]!),
-            ),
-            trailing: Text(context.minutesText(step.seconds ~/ 60)),
-          ),
       ],
     );
   }
 
-  Widget _review(List<_StepEntry> entries) => ListView(
-    key: const ValueKey('review'),
-    padding: Space.page,
-    children: [
-      PageHeading(
-        context.textFor('Сохранить занятия', 'Review entries'),
-        detail: widget.day == null
-            ? context.textFor('Сегодня', 'Today')
-            : context.fullDate(widget.day!),
-      ),
-      for (final (index, entry) in entries.indexed)
-        Padding(
-          padding: const EdgeInsets.only(top: Space.m),
-          child: Sheet(
-            padding: const EdgeInsets.all(Space.m),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  '${index + 1}. ${context.practiceTitle(entry.practice)}',
-                  style: Theme.of(context).textTheme.titleLarge,
+  Widget _clock() {
+    final (:index, :offset) = sessionPosition(_steps, _elapsed);
+    final current = math.min(index, _steps.length - 1);
+    final step = _steps[current];
+    final into = _elapsed - offset;
+    final over = index == _steps.length;
+    final remaining = over || step.open
+        ? into
+        : math.max(0, step.seconds - into);
+    final clock =
+        '${(remaining ~/ 60).toString().padLeft(2, '0')}:${(remaining % 60).toString().padLeft(2, '0')}';
+    final member = widget.catalog[_practice.steps[current].practiceId]!;
+    final next = current + 1 < _practice.steps.length
+        ? widget.catalog[_practice.steps[current + 1].practiceId]
+        : null;
+    final side = math.min(260.0, MediaQuery.sizeOf(context).width * .66);
+    final theme = Theme.of(context);
+    return ListView(
+      key: const ValueKey('running'),
+      padding: Space.page,
+      children: [
+        PageHeading(
+          over
+              ? context.textFor('Занятие завершено', 'Session complete')
+              : context.practiceTitle(member),
+          detail: _paused
+              ? context.textFor('Пауза', 'Paused')
+              : context.textFor(
+                  'Практика ${current + 1} из ${_steps.length}',
+                  'Practice ${current + 1} of ${_steps.length}',
                 ),
-                const SizedBox(height: Space.s),
-                NumberPickerField(
-                  label: context.textFor('Длительность', 'Duration'),
-                  value: entry.minutes,
-                  suffix: context.textFor('мин', 'min'),
-                  maximum: 0x7fffffff ~/ 60,
-                  enabled: !_busy,
-                  onChanged: (value) =>
-                      setState(() => entry.minutes = value!.toInt()),
-                ),
-                if (entry.practice.metric == PointsSource.quantity ||
-                    entry.practice.metric == PointsSource.kilometers) ...[
-                  const SizedBox(height: Space.s),
-                  NumberPickerField(
-                    label:
-                        entry.practice.unitLabel ??
-                        context.textFor('Расстояние, км', 'Distance, km'),
-                    value: entry.amount,
-                    maximum: 99999999,
-                    optional: true,
-                    enabled: !_busy,
-                    onChanged: (value) =>
-                        setState(() => entry.amount = value?.toInt()),
+        ),
+        const SizedBox(height: Space.l),
+        Center(
+          child: DialFace(
+            side: side,
+            arc: step.open || over || step.seconds == 0
+                ? 0
+                : remaining / step.seconds,
+            child: SizedBox(
+              width: side * .62,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  FittedBox(child: HandNumber(clock, size: 60)),
+                  Text(
+                    step.open
+                        ? context.textFor('по готовности', 'until done')
+                        : context.textFor('осталось', 'left'),
+                    style: TextStyle(
+                      fontFamily: handFont,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 20,
+                      color: theme.colorScheme.onSurface,
+                    ),
                   ),
                 ],
-                const SizedBox(height: Space.s),
-                RatingPicker(
-                  value: entry.rating,
-                  onChanged: _busy
-                      ? null
-                      : (rating) => setState(() => entry.rating = rating),
+              ),
+            ),
+          ),
+        ),
+        if (next != null && !over) ...[
+          const SizedBox(height: Space.m),
+          Text(
+            context.textFor(
+              'Дальше: ${context.practiceTitle(next)}',
+              'Next: ${context.practiceTitle(next)}',
+            ),
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+        const SizedBox(height: Space.l),
+        _stepList(current: index),
+      ],
+    );
+  }
+
+  Widget _summary(List<_Done> done) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final minutes = done.fold(
+      0,
+      (total, item) => total + (item.entry.durationMinutes ?? 0),
+    );
+    return Scaffold(
+      appBar: AppBar(
+        title: OneLine(
+          Text(context.textFor('Итог занятия', 'Session summary')),
+        ),
+        actions: [
+          PopupMenuButton<String>(
+            enabled: !_busy,
+            tooltip: context.textFor('Ещё действия', 'More actions'),
+            onSelected: (_) => _deleteAll(),
+            itemBuilder: (context) => [
+              PopupMenuItem(
+                value: 'delete',
+                child: Text(
+                  context.textFor('Удалить записи', 'Delete entries'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(width: Space.xs),
+        ],
+      ),
+      bottomNavigationBar: BottomActionBar(
+        children: [
+          FilledButton(
+            onPressed: _busy ? null : () => Navigator.pop(context, true),
+            child: Text(context.textFor('Готово', 'Done')),
+          ),
+        ],
+      ),
+      body: ListView(
+        key: const ValueKey('summary'),
+        padding: Space.page,
+        children: [
+          PageHeading(
+            context.practiceTitle(_practice),
+            detail: context.minutesText(minutes),
+          ),
+          const SizedBox(height: Space.m),
+          Container(
+            padding: const EdgeInsets.all(Space.m),
+            decoration: ShapeDecoration(
+              color: colors.brightness == Brightness.dark
+                  ? const Color(0xFF434A23)
+                  : Kraft.olivePale,
+              shape: SketchBorder(
+                side: BorderSide(color: colors.secondary, width: 1.1),
+                radius: 12,
+                wobble: 1,
+                seed: 5,
+              ),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.check_rounded, color: colors.secondary),
+                const SizedBox(width: Space.s),
+                Expanded(
+                  child: Text(
+                    context.textFor(
+                      'Уже в дневнике. Нажмите на практику, если хотите поправить время или оценку.',
+                      'Already in the diary. Tap a practice to correct its time or rating.',
+                    ),
+                    style: theme.textTheme.bodyMedium,
+                  ),
                 ),
               ],
             ),
           ),
+          const SizedBox(height: Space.m),
+          for (final item in done)
+            Padding(
+              padding: const EdgeInsets.only(bottom: Space.s),
+              child: Sheet(
+                padding: EdgeInsets.zero,
+                child: ListTile(
+                  enabled: !_busy,
+                  onTap: () => _edit(item),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: Space.m,
+                    vertical: Space.xs,
+                  ),
+                  horizontalTitleGap: Space.m,
+                  leading: PracticeMark(item.practice),
+                  title: OneLine(Text(context.practiceTitle(item.practice))),
+                  subtitle: Text(
+                    [
+                      if (item.entry.durationMinutes case final minutes?)
+                        context.minutesText(minutes),
+                      if (item.entry.distance case final km?)
+                        '${context.number(km)} ${context.textFor('км', 'km')}',
+                      if (item.entry.quantity case final quantity?)
+                        '${context.number(quantity)} ${item.entry.unitLabel ?? ''}',
+                      ?item.entry.comment,
+                    ].join(' · '),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: Text(
+                    '${item.entry.rating}/9',
+                    style: theme.textTheme.titleMedium,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+enum _RowState { plan, current, done }
+
+class _PlanRow extends StatelessWidget {
+  const _PlanRow({
+    required this.number,
+    required this.practice,
+    required this.seconds,
+    required this.state,
+    required this.last,
+  });
+
+  final int number;
+  final Practice practice;
+  final int seconds;
+  final _RowState state;
+  final bool last;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final color = switch (state) {
+      _RowState.current => colors.accentInk,
+      _RowState.done => colors.onSurfaceVariant,
+      _RowState.plan => colors.onSurface,
+    };
+    return Container(
+      constraints: const BoxConstraints(minHeight: 52),
+      decoration: BoxDecoration(
+        border: last
+            ? null
+            : Border(
+                bottom: BorderSide(color: colors.outlineVariant, width: 1),
+              ),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 28,
+            child: state == _RowState.done
+                ? Icon(Icons.check_rounded, color: colors.secondary, size: 22)
+                : HandNumber('$number', size: 26, color: color),
+          ),
+          const SizedBox(width: Space.s),
+          Expanded(
+            child: Text(
+              context.practiceTitle(practice),
+              style: theme.textTheme.titleMedium?.copyWith(
+                color: color,
+                decoration: state == _RowState.done
+                    ? TextDecoration.lineThrough
+                    : null,
+              ),
+            ),
+          ),
+          Text(
+            seconds == 0 && state != _RowState.done
+                ? context.textFor('по готовности', 'until done')
+                : context.minutesText(roundedMinutes(seconds)),
+            style: theme.textTheme.bodyMedium?.copyWith(color: color),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StepEdit {
+  const _StepEdit({
+    required this.minutes,
+    required this.amount,
+    required this.rating,
+    required this.comment,
+    required this.makePlan,
+  });
+
+  final int? minutes;
+  final int? amount;
+  final int rating;
+  final String? comment;
+  final bool makePlan;
+}
+
+/// Corrections of one saved step: its time, rating, amount and comment.
+class _StepSheet extends StatefulWidget {
+  const _StepSheet({required this.item, required this.plannedSeconds});
+
+  final _Done item;
+  final int plannedSeconds;
+
+  @override
+  State<_StepSheet> createState() => _StepSheetState();
+}
+
+class _StepSheetState extends State<_StepSheet> {
+  late int? _minutes = widget.item.entry.durationMinutes;
+  late int? _amount = switch (widget.item.practice.metric) {
+    PointsSource.kilometers => widget.item.entry.distance,
+    PointsSource.quantity => widget.item.entry.quantity,
+    _ => null,
+  };
+  late int _rating = widget.item.entry.rating;
+  late final _comment = TextEditingController(text: widget.item.entry.comment);
+  bool _makePlan = false;
+
+  @override
+  void dispose() {
+    _comment.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final practice = widget.item.practice;
+    final planned = widget.plannedSeconds ~/ 60;
+    final changed = _minutes != null && _minutes! > 0 && _minutes != planned;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        Space.l,
+        0,
+        Space.l,
+        Space.l + MediaQuery.viewInsetsOf(context).bottom,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            PageHeading(
+              context.practiceTitle(practice),
+              detail: planned == 0
+                  ? context.textFor('по готовности', 'until done')
+                  : context.textFor(
+                      'по плану ${context.minutesText(planned)}',
+                      'planned ${context.minutesText(planned)}',
+                    ),
+            ),
+            const SizedBox(height: Space.m),
+            NumberPickerField(
+              label: context.textFor('Длительность', 'Duration'),
+              value: _minutes,
+              suffix: context.textFor('мин', 'min'),
+              maximum: 0x7fffffff ~/ 60,
+              onChanged: (value) => setState(() => _minutes = value?.toInt()),
+            ),
+            if (practice.metric == PointsSource.quantity ||
+                practice.metric == PointsSource.kilometers) ...[
+              const SizedBox(height: Space.s),
+              NumberPickerField(
+                label:
+                    practice.unitLabel ??
+                    context.textFor('Расстояние, км', 'Distance, km'),
+                value: _amount,
+                maximum: 99999999,
+                optional: true,
+                onChanged: (value) => setState(() => _amount = value?.toInt()),
+              ),
+            ],
+            SectionLabel(context.textFor('Оценка', 'Rating')),
+            RatingPicker(
+              value: _rating,
+              onChanged: (value) => setState(() => _rating = value),
+            ),
+            const SizedBox(height: Space.m),
+            TextField(
+              controller: _comment,
+              minLines: 2,
+              maxLines: 4,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: InputDecoration(
+                hintText: context.textFor('Комментарий', 'Comment'),
+              ),
+            ),
+            if (changed && planned > 0)
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: _makePlan,
+                onChanged: (value) => setState(() => _makePlan = value!),
+                title: Text(
+                  context.textFor(
+                    'Сделать ${context.minutesText(_minutes!)} планом занятия',
+                    'Make ${context.minutesText(_minutes!)} the plan',
+                  ),
+                ),
+              ),
+            const SizedBox(height: Space.m),
+            FilledButton(
+              onPressed: () => Navigator.pop(
+                context,
+                _StepEdit(
+                  minutes: _minutes,
+                  amount: _amount,
+                  rating: _rating,
+                  comment: _comment.text.trim().isEmpty
+                      ? null
+                      : _comment.text.trim(),
+                  makePlan: changed && _makePlan,
+                ),
+              ),
+              child: Text(context.textFor('Готово', 'Done')),
+            ),
+          ],
         ),
-    ],
-  );
+      ),
+    );
+  }
 }

@@ -21,7 +21,9 @@ internal data class RingingPracticeAlarm(
     val russian: Boolean,
     val sound: TimerSound,
     val expiresAt: Long,
-    val compositeNames: List<String> = emptyList()
+    val compositeNames: List<String> = emptyList(),
+    /** The session this alarm starts, when it starts exactly one. */
+    val sessionId: String? = null
 ) {
     fun toBundle() = Bundle().apply {
         putString("id", id)
@@ -30,6 +32,7 @@ internal data class RingingPracticeAlarm(
         putBoolean("russian", russian)
         putString("sound", sound.id)
         putLong("expiresAt", expiresAt)
+        putString("sessionId", sessionId)
     }
 
     companion object {
@@ -39,7 +42,8 @@ internal data class RingingPracticeAlarm(
             bundle.getBoolean("russian"),
             requireNotNull(TimerSound.find(bundle.getString("sound"))),
             bundle.getLong("expiresAt"),
-            bundle.getStringArrayList("compositeNames").orEmpty()
+            bundle.getStringArrayList("compositeNames").orEmpty(),
+            bundle.getString("sessionId")
         )
     }
 }
@@ -62,6 +66,12 @@ class PracticeAlarmService : Service() {
             endRinging(keepReminder = false)
             return START_NOT_STICKY
         }
+        if (intent?.action == SNOOZE) {
+            val now = System.currentTimeMillis()
+            PracticeAlarmScheduler.snooze(this, alarms.keys, now + SNOOZE_MINUTES * 60_000L)
+            endRinging(keepReminder = false)
+            return START_NOT_STICKY
+        }
         val incoming = intent?.getParcelableArrayListExtra<Bundle>(ALARMS)
             .orEmpty().map(RingingPracticeAlarm::read)
         if (incoming.isEmpty()) {
@@ -76,6 +86,11 @@ class PracticeAlarmService : Service() {
         }
         createChannel(this, russian)
         startForeground(NOTIFICATION_ID, notification(ringing = true))
+        if (intent?.getBooleanExtra(SILENT, false) == true) {
+            // Another session is running: a quiet reminder instead of a ring.
+            endRinging(keepReminder = true)
+            return START_NOT_STICKY
+        }
         updatePlayback()
         // A redelivered command keeps its original elapsed-time deadline.
         return START_REDELIVER_INTENT
@@ -130,11 +145,31 @@ class PracticeAlarmService : Service() {
 
     @Suppress("DEPRECATION")
     private fun notification(ringing: Boolean): Notification {
-        val title = if (russian) "Время для практик" else "Time for your practices"
+        val session = alarms.values.singleOrNull()?.takeIf { it.sessionId != null }
+            ?: alarms.values.firstOrNull { it.sessionId != null }
+        val title = session?.compositeNames?.firstOrNull()
+            ?: if (russian) "Время для практик" else "Time for your practices"
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
         } else {
             Notification.Builder(this).setPriority(Notification.PRIORITY_HIGH)
+        }
+        if (ringing && session?.sessionId != null) {
+            builder.addAction(
+                Notification.Action.Builder(
+                    null, if (russian) "Начать" else "Start",
+                    PracticeAlarmScheduler.startSession(this, session.sessionId)
+                ).build()
+            )
+            val snooze = PendingIntent.getService(
+                this, 1, Intent(this, PracticeAlarmService::class.java).setAction(SNOOZE),
+                PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(
+                Notification.Action.Builder(
+                    null, if (russian) "Отложить на $SNOOZE_MINUTES мин" else "Snooze $SNOOZE_MINUTES min", snooze
+                ).build()
+            )
         }
         if (ringing) {
             val stop = PendingIntent.getService(
@@ -143,7 +178,7 @@ class PracticeAlarmService : Service() {
             )
             builder.addAction(
                 Notification.Action.Builder(
-                    null, if (russian) "Остановить" else "Stop", stop
+                    null, if (russian) "Выключить" else "Turn off", stop
                 ).build()
             )
             builder.setDeleteIntent(stop)
@@ -168,14 +203,18 @@ class PracticeAlarmService : Service() {
     companion object {
         internal const val CHANNEL_ID = "practice_alarm_playback"
         private const val LEGACY_CHANNEL_ID = "practice_alarms"
-        private const val NOTIFICATION_ID = 2
+        internal const val NOTIFICATION_ID = 2
         private const val ALARMS = "alarms"
         private const val STOP = "dev.sadhana.sadhana.STOP_PRACTICE_ALARM"
+        private const val SNOOZE = "dev.sadhana.sadhana.SNOOZE_PRACTICE_ALARM"
+        private const val SILENT = "silent"
+        const val SNOOZE_MINUTES = 10
 
-        internal fun ring(context: Context, alarms: List<RingingPracticeAlarm>) {
+        internal fun ring(context: Context, alarms: List<RingingPracticeAlarm>, silent: Boolean = false) {
             if (alarms.isEmpty()) return
             val intent = Intent(context, PracticeAlarmService::class.java)
                 .putParcelableArrayListExtra(ALARMS, ArrayList(alarms.map { it.toBundle() }))
+                .putExtra(SILENT, silent)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
             else context.startService(intent)
         }

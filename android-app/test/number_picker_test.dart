@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sadhana/rating_picker.dart';
 import 'package:sadhana/diary.dart';
 import 'package:sadhana/diary_editor.dart';
 import 'package:sadhana/number_picker.dart';
@@ -194,10 +195,7 @@ void main() {
             ),
           ),
         );
-        expect(find.byType(OutlinedButton), findsNWidgets(5));
-        for (final label in ['Terrible', 'Bad', 'Okay', 'Good', 'Excellent']) {
-          expect(find.widgetWithText(OutlinedButton, label), findsOneWidget);
-        }
+        expect(find.byType(RatingPicker), findsOneWidget);
         if (distance) {
           await pickNumber(tester, 'Distance', {'whole-1': 3});
         } else {

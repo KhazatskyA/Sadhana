@@ -172,6 +172,7 @@ void main() {
       await tester.pumpWidget(const SadhanaApp());
       await tester.pumpAndSettle();
       expect(find.byTooltip('Open timer'), findsNothing);
+      await tap(find.text('Today’s entries'));
       expect(find.text('Strength'), findsNWidgets(2));
       await tap(find.text('Strength').last);
       expect(numberField('repetitions'), findsOneWidget);
@@ -205,7 +206,7 @@ void main() {
       expect(find.byTooltip('Log practice'), findsNothing);
       expect(find.textContaining('8 repetitions'), findsOneWidget);
       await tap(find.text('Progress'));
-      expect(find.text('60 points'), findsOneWidget);
+      expect(find.text('48 points'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

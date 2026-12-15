@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'diary.dart';
 import 'diary_editor.dart';
 import 'practice_editor.dart';
+import 'practice_alarms.dart';
 import 'ui.dart';
 import 'points_settings.dart';
 
@@ -138,8 +139,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final visible = _catalog.values.compositesFirst
-        .where((practice) => !practice.archived)
+    // Sessions live on the schedule, not in the catalog.
+    final visible = _catalog.values
+        .where((practice) => !practice.archived && !practice.isComposite)
         .toList();
     final activeCount = visible
         .where((practice) => _selection.contains(practice.id))
@@ -285,6 +287,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
   }
 }
 
+/// The three parts of «Сегодня» that fold away.
+enum TodaySection { schedule, practices, entries }
+
 class TodayScreen extends StatelessWidget {
   const TodayScreen({
     required this.day,
@@ -298,7 +303,14 @@ class TodayScreen extends StatelessWidget {
     required this.onTimer,
     required this.onPracticeEntries,
     required this.onEntry,
+    this.sessions = const [],
+    this.folded = const {},
+    this.onFold,
+    this.onSchedule,
+    this.onSession,
+    this.onHistory,
     this.points = 0,
+    this.now,
     super.key,
   });
 
@@ -315,10 +327,28 @@ class TodayScreen extends StatelessWidget {
   final ValueChanged<Practice> onPracticeEntries;
   final ValueChanged<DiaryEntry> onEntry;
 
+  /// Sessions scheduled for [day], in order of time.
+  final List<ScheduledSession> sessions;
+  final Set<TodaySection> folded;
+  final ValueChanged<TodaySection>? onFold;
+  final VoidCallback? onSchedule;
+
+  /// Opens a session's plan (or, yesterday, logs it).
+  final ValueChanged<Practice>? onSession;
+  final VoidCallback? onHistory;
+
+  /// The time of day the schedule is compared with; now if null.
+  final DateTime? now;
+
   @override
   Widget build(BuildContext context) {
-    final enabled = catalog.values.compositesFirst
-        .where((practice) => !practice.archived && active.contains(practice.id))
+    final enabled = catalog.values
+        .where(
+          (practice) =>
+              !practice.archived &&
+              !practice.isComposite &&
+              active.contains(practice.id),
+        )
         .toList();
     final byPractice = <String, List<DiaryEntry>>{};
     for (final entry in entries) {
@@ -328,95 +358,468 @@ class TodayScreen extends StatelessWidget {
       }
     }
     final theme = Theme.of(context);
-    final done = enabled
-        .where((practice) => byPractice.containsKey(practice.id))
-        .length;
     final minutes = entries.fold(
       0,
       (total, entry) => total + (entry.durationMinutes ?? 0),
+    );
+    final doneSessions = sessions
+        .where((session) => byPractice.containsKey(session.practice.id))
+        .length;
+    final clock = now ?? DateTime.now();
+    final minuteNow = clock.hour * 60 + clock.minute;
+
+    Widget section(
+      TodaySection key,
+      String title,
+      String count,
+      List<Widget> children, {
+      Widget? trailing,
+    }) => _FoldSection(
+      title: title,
+      count: count,
+      folded: folded.contains(key),
+      onToggle: onFold == null ? null : () => onFold!(key),
+      trailing: trailing,
+      children: children,
     );
 
     return ListView(
       key: const PageStorageKey('today'),
       padding: Space.page,
       children: [
-        if (enabled.isEmpty)
-          EmptyState(
-            doodle: Doodle.lotus,
-            title: context.textFor(
-              'Выберите, что практикуете',
-              'Choose what you practice',
-            ),
-            detail: context.textFor(
-              'Включите практики в каталоге, и они появятся здесь.',
-              'Turn practices on in the catalog and they will appear here.',
-            ),
-            action: FilledButton.icon(
-              onPressed: onCatalog,
-              icon: const DoodleIcon(Doodle.checklist, size: 22),
-              label: Text(
-                context.textFor('Выбрать практики', 'Choose practices'),
+        _DaySummary(
+          done: doneSessions,
+          total: sessions.length,
+          minutes: minutes,
+          points: points,
+        ),
+        section(
+          TodaySection.schedule,
+          context.textFor('Расписание', 'Schedule'),
+          sessions.isEmpty
+              ? ''
+              : context.textFor(
+                  '$doneSessions из ${sessions.length}',
+                  '$doneSessions of ${sessions.length}',
+                ),
+          trailing: onSchedule == null
+              ? null
+              : InkLink(
+                  context.textFor('Изменить', 'Edit'),
+                  onPressed: onSchedule!,
+                ),
+          [
+            if (sessions.isEmpty)
+              Text(
+                isYesterday
+                    ? context.textFor(
+                        'Вчера занятий по расписанию не было.',
+                        'Nothing was scheduled yesterday.',
+                      )
+                    : context.textFor(
+                        'На сегодня занятий нет. Соберите занятие во вкладке «Расписание».',
+                        'Nothing scheduled today. Put a session together in Schedule.',
+                      ),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
+            for (final session in sessions)
+              Padding(
+                padding: const EdgeInsets.only(bottom: Space.s),
+                child: _SessionRow(
+                  session: session,
+                  entries: byPractice[session.practice.id] ?? const [],
+                  isYesterday: isYesterday,
+                  due: !isYesterday && (session.minute ?? 0) <= minuteNow,
+                  onOpen: onSession == null
+                      ? null
+                      : () => onSession!(session.practice),
+                  onEntries: () => onPracticeEntries(session.practice),
+                ),
+              ),
+          ],
+        ),
+        section(
+          TodaySection.practices,
+          context.textFor('Практики', 'Practices'),
+          '${enabled.length}',
+          trailing: InkLink(
+            context.textFor('Изменить список', 'Edit list'),
+            onPressed: onCatalog,
+            leading: DoodleIcon(
+              Doodle.pencil,
+              size: 18,
+              color: theme.colorScheme.accentInk,
             ),
-          )
-        else ...[
-          _DaySummary(
-            done: done,
-            total: enabled.length,
-            minutes: minutes,
-            points: points,
           ),
-          SectionLabel(
-            context.textFor('Практики', 'Practices'),
-            padding: const EdgeInsets.fromLTRB(0, Space.xl, 0, Space.xs),
-            trailing: InkLink(
-              context.textFor('Изменить список', 'Edit list'),
-              onPressed: onCatalog,
-              leading: DoodleIcon(
-                Doodle.pencil,
-                size: 18,
-                color: theme.colorScheme.accentInk,
+          [
+            if (enabled.isEmpty)
+              EmptyState(
+                doodle: Doodle.lotus,
+                title: context.textFor(
+                  'Выберите, что практикуете',
+                  'Choose what you practice',
+                ),
+                detail: context.textFor(
+                  'Включите практики в каталоге, и они появятся здесь.',
+                  'Turn practices on in the catalog and they will appear here.',
+                ),
+                action: FilledButton.icon(
+                  onPressed: onCatalog,
+                  icon: const DoodleIcon(Doodle.checklist, size: 22),
+                  label: Text(
+                    context.textFor('Выбрать практики', 'Choose practices'),
+                  ),
+                ),
               ),
-            ),
-          ),
-          for (final practice in enabled)
-            Padding(
-              padding: const EdgeInsets.only(bottom: Space.s),
-              child: _PracticeRow(
-                practice: practice,
-                entries: byPractice[practice.id] ?? const [],
-                isYesterday: isYesterday,
-                regularity: regularity[practice.id],
-                onEntries: () => onPracticeEntries(practice),
-                onTimer: !isYesterday && practice.timed
-                    ? () => onTimer(practice)
-                    : null,
-                onNew: () => onNew(practice),
+            for (final practice in enabled)
+              Padding(
+                padding: const EdgeInsets.only(bottom: Space.s),
+                child: _PracticeRow(
+                  practice: practice,
+                  entries: byPractice[practice.id] ?? const [],
+                  isYesterday: isYesterday,
+                  regularity: regularity[practice.id],
+                  onEntries: () => onPracticeEntries(practice),
+                  onTimer: !isYesterday && practice.timed
+                      ? () => onTimer(practice)
+                      : null,
+                  onNew: () => onNew(practice),
+                ),
               ),
-            ),
-        ],
-        SectionLabel(
+          ],
+        ),
+        section(
+          TodaySection.entries,
           isYesterday
               ? context.textFor('Записи за вчера', 'Yesterday’s entries')
               : context.textFor('Записи за сегодня', 'Today’s entries'),
-        ),
-        if (entries.isEmpty)
-          Text(
-            isYesterday
-                ? context.textFor(
-                    'За вчера записей нет.',
-                    'No entries yesterday.',
-                  )
-                : context.textFor(
-                    'За сегодня записей пока нет. Нажмите «+» у практики, чтобы отметить выполнение.',
-                    'No entries today. Tap “+” next to a practice to log it.',
+          '${entries.length}',
+          [
+            if (entries.isEmpty)
+              Text(
+                isYesterday
+                    ? context.textFor(
+                        'За вчера записей нет.',
+                        'No entries yesterday.',
+                      )
+                    : context.textFor(
+                        'За сегодня записей пока нет. Нажмите «+» у практики, чтобы отметить выполнение.',
+                        'No entries today. Tap “+” next to a practice to log it.',
+                      ),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ..._groupedEntries(context),
+            if (onHistory != null)
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: TextButton(
+                  onPressed: onHistory,
+                  child: Text(
+                    context.textFor('Вся история →', 'All history →'),
                   ),
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// Entries of one session under its name, the rest after them.
+  Iterable<Widget> _groupedEntries(BuildContext context) sync* {
+    final runs = <String, List<DiaryEntry>>{};
+    final single = <DiaryEntry>[];
+    for (final entry in entries) {
+      if (entry.runId case final run?) {
+        (runs[run] ??= []).add(entry);
+      } else {
+        single.add(entry);
+      }
+    }
+    final theme = Theme.of(context);
+    Widget heading(String text) => Padding(
+      padding: const EdgeInsets.fromLTRB(Space.xs, Space.s, 0, Space.s),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontFamily: handFont,
+          fontWeight: FontWeight.w700,
+          fontSize: 21,
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+    for (final run in runs.values) {
+      final ordered = [...run]..sort((a, b) => b.id.compareTo(a.id));
+      final parent = catalog[ordered.first.compositeId];
+      final first = ordered.first.savedAt;
+      final time = TimeOfDay(hour: first.hour, minute: first.minute);
+      yield heading(
+        [
+          if (parent != null) context.practiceTitle(parent),
+          time.format(context),
+        ].join(' · '),
+      );
+      yield* entryCards(context, ordered, catalog, onEntry);
+    }
+    if (single.isNotEmpty) {
+      if (runs.isNotEmpty) {
+        yield heading(context.textFor('Отдельно', 'On their own'));
+      }
+      yield* entryCards(context, single, catalog, onEntry);
+    }
+  }
+}
+
+/// A heading that folds its part of the screen away; folded, it keeps a
+/// short count beside the title.
+class _FoldSection extends StatelessWidget {
+  const _FoldSection({
+    required this.title,
+    required this.count,
+    required this.folded,
+    required this.onToggle,
+    required this.children,
+    this.trailing,
+  });
+
+  final String title;
+  final String count;
+  final bool folded;
+  final VoidCallback? onToggle;
+  final Widget? trailing;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: Space.l),
+          child: Semantics(
+            button: true,
+            expanded: !folded,
+            child: InkWell(
+              onTap: onToggle,
+              borderRadius: BorderRadius.circular(cardRadius),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Semantics(
+                          header: true,
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            softWrap: false,
+                            style: TextStyle(
+                              fontFamily: handFont,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 25,
+                              height: 1.1,
+                              color: colors.onSurface,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (folded && count.isNotEmpty) ...[
+                      const SizedBox(width: Space.s),
+                      Text(
+                        count,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                    const Spacer(),
+                    if (!folded && trailing != null)
+                      Flexible(
+                        flex: 2,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: trailing,
+                        ),
+                      ),
+                    AnimatedRotation(
+                      turns: folded ? 0 : 0.5,
+                      duration: const Duration(milliseconds: 200),
+                      child: Padding(
+                        padding: const EdgeInsets.all(Space.s),
+                        child: DoodleIcon(
+                          Doodle.chevron,
+                          size: 24,
+                          label: folded
+                              ? context.textFor('Развернуть', 'Expand')
+                              : context.textFor('Свернуть', 'Collapse'),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
-        ...entryCards(context, entries, catalog, onEntry),
+        ),
+        const SizedBox(height: Space.xs),
+        if (!folded) ...children,
       ],
+    );
+  }
+}
+
+/// A session on today's schedule: its time in a ring, its name and one
+/// line of state; a ▶ while it is still to be done.
+class _SessionRow extends StatelessWidget {
+  const _SessionRow({
+    required this.session,
+    required this.entries,
+    required this.isYesterday,
+    required this.due,
+    required this.onOpen,
+    required this.onEntries,
+  });
+
+  final ScheduledSession session;
+  final List<DiaryEntry> entries;
+  final bool isYesterday;
+  final bool due;
+  final VoidCallback? onOpen;
+  final VoidCallback onEntries;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final done = entries.isNotEmpty;
+    final planned = session.practice.totalSeconds ~/ 60;
+    final spent = entries.fold(0, (sum, e) => sum + (e.durationMinutes ?? 0));
+    final status = done
+        ? context.minutesText(spent)
+        : isYesterday
+        ? context.textFor('пропущено', 'missed')
+        : due
+        ? [
+            context.textFor('пора', 'time now'),
+            if (planned > 0) context.minutesText(planned),
+          ].join(' · ')
+        : planned > 0
+        ? context.minutesText(planned)
+        : context.textFor('по готовности', 'until done');
+    final statusColor = done
+        ? colors.secondary
+        : due || isYesterday
+        ? colors.accentInk
+        : colors.onSurfaceVariant;
+    return Sheet(
+      padding: EdgeInsets.zero,
+      child: InkWell(
+        onTap: done ? onEntries : onOpen,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            Space.m,
+            Space.m,
+            Space.s,
+            Space.m,
+          ),
+          child: Row(
+            children: [
+              TimeRing(minute: session.minute, done: done, due: due && !done),
+              const SizedBox(width: Space.m),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Text(
+                        context.practiceTitle(session.practice),
+                        maxLines: 1,
+                        softWrap: false,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          color: done ? colors.onSurfaceVariant : null,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        if (done) ...[
+                          Icon(
+                            Icons.check_rounded,
+                            size: 16,
+                            color: statusColor,
+                          ),
+                          const SizedBox(width: 2),
+                        ],
+                        Flexible(
+                          child: Text(
+                            status,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: statusColor,
+                              fontWeight: due && !done ? FontWeight.w600 : null,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              if (!done && onOpen != null)
+                isYesterday
+                    ? IconButton.filled(
+                        tooltip: context.textFor(
+                          'Отметить занятие',
+                          'Log the session',
+                        ),
+                        style: IconButton.styleFrom(
+                          backgroundColor: colors.primary,
+                          foregroundColor: colors.onPrimary,
+                        ),
+                        onPressed: onOpen,
+                        icon: const Icon(Icons.add_rounded),
+                      )
+                    : due
+                    ? IconButton.filled(
+                        tooltip: context.textFor(
+                          'Открыть занятие',
+                          'Open session',
+                        ),
+                        style: IconButton.styleFrom(
+                          backgroundColor: colors.primary,
+                          foregroundColor: colors.onPrimary,
+                        ),
+                        onPressed: onOpen,
+                        icon: const Icon(Icons.play_arrow_rounded),
+                      )
+                    : IconButton(
+                        tooltip: context.textFor(
+                          'Открыть занятие',
+                          'Open session',
+                        ),
+                        onPressed: onOpen,
+                        icon: const Icon(Icons.play_arrow_rounded),
+                      ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -469,7 +872,7 @@ class _DaySummary extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: Space.l),
       child: Row(
         children: [
-          stat('$done/$total', context.textFor('отмечено', 'logged')),
+          stat('$done/$total', context.textFor('занятий', 'sessions')),
           divider(),
           stat(context.number(minutes), context.textFor('минут', 'minutes')),
           divider(),
