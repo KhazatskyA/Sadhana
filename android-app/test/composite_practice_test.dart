@@ -4,9 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sadhana/composite_practice.dart';
 import 'package:sadhana/diary.dart';
 import 'package:sadhana/main.dart';
-import 'package:sadhana/rating_picker.dart';
 
-import 'picker_helpers.dart';
 
 const plan = [
   PracticeStep('kirtan', 60),
