@@ -43,6 +43,8 @@ class PracticeEditor extends StatefulWidget {
   const PracticeEditor({
     required this.onSave,
     this.practice,
+    this.setId = defaultSetId,
+    this.sets = const {},
     this.catalog = const {},
     this.hasFormulaOverride = false,
     super.key,
@@ -50,6 +52,8 @@ class PracticeEditor extends StatefulWidget {
 
   final Future<void> Function(Practice) onSave;
   final Practice? practice;
+  final String setId;
+  final Map<String, PracticeSet> sets;
   final Map<String, Practice> catalog;
   final bool hasFormulaOverride;
 
@@ -62,6 +66,7 @@ class _PracticeEditorState extends State<PracticeEditor> {
   late final _titleRu = TextEditingController(text: widget.practice?.ru);
   late final _titleEn = TextEditingController(text: widget.practice?.en);
   late final _unit = TextEditingController(text: widget.practice?.unitLabel);
+  late String _setId = widget.setId;
   late bool _timed = widget.practice?.timed ?? false;
   late bool _supportsTicks = widget.practice?.supportsTicks ?? false;
   late bool _ticksByDefault = widget.practice?.ticksByDefault ?? false;
@@ -193,6 +198,7 @@ class _PracticeEditorState extends State<PracticeEditor> {
       original?.id ?? '',
       ru.isEmpty ? en : ru,
       en.isEmpty ? ru : en,
+      setId: _setId,
       steps: _composite ? List.unmodifiable(_steps) : const [],
       timed: _composite || _timed,
       supportsTicks: !_composite && _timed && _supportsTicks,
@@ -323,6 +329,39 @@ class _PracticeEditorState extends State<PracticeEditor> {
                     ),
                   ),
                 ),
+                if (widget.practice != null &&
+                    !_composite &&
+                    !_inUse &&
+                    widget.sets.keys.any((id) => id != defaultSetId))
+                  DropdownButtonFormField<String>(
+                    initialValue: _setId,
+                    decoration: InputDecoration(
+                      labelText: context.textFor(
+                        'Набор практик',
+                        'Practice set',
+                      ),
+                    ),
+                    isExpanded: true,
+                    items: [
+                      for (final set in {
+                        defaultSetId: PracticeSet(
+                          defaultSetId,
+                          context.textFor('Мои практики', 'My practices'),
+                        ),
+                        ...widget.sets,
+                      }.values)
+                        DropdownMenuItem(
+                          value: set.id,
+                          child: Text(
+                            set.name,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: _saving
+                        ? null
+                        : (value) => setState(() => _setId = value!),
+                  ),
                 if (widget.practice == null && widget.catalog.isNotEmpty)
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,

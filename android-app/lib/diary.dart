@@ -23,6 +23,7 @@ class Practice {
     this.id,
     this.ru,
     this.en, {
+    this.setId = defaultSetId,
     this.timed = false,
     this.supportsTicks = false,
     this.ticksByDefault = false,
@@ -58,6 +59,7 @@ class Practice {
     row['id'] as String,
     row['ru'] as String,
     row['en'] as String,
+    setId: row['setId'] as String? ?? defaultSetId,
     timed: row['timed'] as bool,
     supportsTicks: row['supportsTicks'] as bool,
     ticksByDefault: row['ticksByDefault'] as bool,
@@ -68,6 +70,7 @@ class Practice {
   );
 
   final String id;
+  final String setId;
   final String ru;
   final String en;
   final bool timed;
@@ -90,6 +93,7 @@ class Practice {
     id,
     ru,
     en,
+    setId: setId,
     timed: timed,
     supportsTicks: supportsTicks,
     ticksByDefault: ticksByDefault,
@@ -304,6 +308,27 @@ class TimerSettings {
 /// part is pencilled in lighter.
 enum TimerFocus { minutes, seconds }
 
+const defaultSetId = 'default';
+
+class PracticeSet {
+  const PracticeSet(this.id, this.name, {this.description = '', this.url = ''});
+
+  factory PracticeSet.from(Map row) => PracticeSet(
+    row['id'] as String,
+    row['name'] as String,
+    description: row['description'] as String? ?? '',
+    url: row['url'] as String? ?? '',
+  );
+
+  final String id, name, description, url;
+
+  Map<String, String> get metadata => {
+    'name': name,
+    'description': description,
+    'url': url,
+  };
+}
+
 class DiaryPreferences {
   DiaryPreferences(Map<Object?, Object?> row)
     : active = (row['active'] as List<Object?>).cast<String>().toSet(),
@@ -321,6 +346,10 @@ class DiaryPreferences {
             in (row['audioFiles'] as Map<Object?, Object?>? ?? const {})
                 .entries)
           entry.key as String: (entry.value as List<Object?>).cast<String>(),
+      },
+      sets = {
+        for (final item in (row['sets'] as List? ?? const []).cast<Map>())
+          item['id'] as String: PracticeSet.from(item),
       },
       catalog = {
         ...practicesById,
@@ -353,6 +382,7 @@ class DiaryPreferences {
   final Map<String, List<String>> audioFiles;
   final int _legacyInterval;
   final Map<String, int> _legacyWakeMinutes;
+  final Map<String, PracticeSet> sets;
   final Map<String, Practice> catalog;
   final Map<String, TimerSettings> timerSettings;
   final Map<String, PointsFormula> formulas;
@@ -397,6 +427,7 @@ class DiaryStore {
   Future<Practice> savePractice(Practice practice) async {
     final row = (await _database.invokeMapMethod('savePractice', {
       'id': practice.id.isEmpty ? null : practice.id,
+      'setId': practice.setId,
       'ru': practice.ru,
       'en': practice.en,
       'timed': practice.timed,

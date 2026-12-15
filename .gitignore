@@ -9,3 +9,9 @@
 
 # Design comparison pages and sound drafts stay on this computer only
 /design-variants/
+
+/server/target/
+/server/*.sqlite*
+/admin/node_modules/
+/admin/dist/
+/.local/

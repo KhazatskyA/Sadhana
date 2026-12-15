@@ -1,0 +1,402 @@
+:root {
+  font:
+    15px/1.5 system-ui,
+    sans-serif;
+  color: #263a33;
+  background: #f6f6f0;
+  --ink: #225844;
+  --muted: #65746b;
+  --edge: #dce1d9;
+  --paper: #fffefa;
+  accent-color: var(--ink);
+}
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+h1,
+h2,
+.brand {
+  font:
+    normal 34px/1.2 Georgia,
+    serif;
+  letter-spacing: -0.7px;
+  overflow-wrap: anywhere;
+}
+h2 {
+  font-size: 24px;
+}
+h3 {
+  font-size: 16px;
+}
+svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  stroke-width: 1.75;
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+  min-width: 0;
+}
+button {
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid #cdd7cf;
+  font-size: 14px;
+  font-weight: 550;
+  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+button:hover {
+  background: #e8f0e9;
+}
+button.primary {
+  background: var(--ink);
+  color: white;
+  border-color: transparent;
+}
+button.primary:hover {
+  background: #163d30;
+}
+button:disabled {
+  opacity: 0.46;
+  cursor: default;
+}
+button.icon {
+  background: none;
+  border: none;
+  padding: 6px;
+  min-height: 34px;
+  min-width: 32px;
+}
+button.icon:hover {
+  background: #e5ebe4;
+}
+.danger {
+  color: #963e34;
+  border-color: transparent;
+  background: none;
+}
+button.danger:hover {
+  background: #f8e7df;
+}
+label {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 550;
+}
+input:not([type='checkbox']),
+textarea,
+select {
+  display: block;
+  font-weight: 400;
+  padding: 10px 12px;
+  width: 100%;
+  border: 1px solid #d5dbd2;
+  background: white;
+  border-radius: 9px;
+  resize: vertical;
+}
+:focus-visible {
+  outline: 2px solid #62997c;
+  outline-offset: 2px;
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+small {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+small svg {
+  width: 15px;
+  height: 15px;
+}
+.row,
+.line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.row {
+  justify-content: space-between;
+}
+.wrap {
+  flex-wrap: wrap;
+}
+.stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 22px;
+}
+.compact {
+  gap: 6px;
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+.caption {
+  font-weight: 650;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 1.4px;
+  color: var(--muted);
+}
+.brand {
+  font-size: 29px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.brand span,
+.number {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #e9eee2;
+  color: var(--ink);
+  width: 38px;
+  height: 38px;
+}
+.brand svg {
+  width: 23px;
+  height: 23px;
+}
+.layout {
+  display: grid;
+  grid-template-columns: 286px minmax(0, 1fr);
+}
+aside {
+  display: flex;
+  flex-direction: column;
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  background: var(--paper);
+  border-right: 1px solid var(--edge);
+  padding: 26px 20px 14px;
+  gap: 10px;
+}
+aside .brand {
+  margin: 0 0 24px 4px;
+}
+aside .caption {
+  margin: 18px 0 -6px 6px;
+}
+.search {
+  position: relative;
+}
+.search svg {
+  position: absolute;
+  left: 12px;
+  top: 13px;
+  color: var(--muted);
+}
+.search input:not([type='checkbox']) {
+  padding-left: 38px;
+  font-size: 14px;
+}
+nav {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  overflow: auto;
+  flex: 1;
+}
+nav button,
+.title {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 4px;
+  border: none;
+  min-height: auto;
+  overflow-wrap: anywhere;
+  padding: 12px;
+}
+nav button[aria-current='true'] {
+  background: #e7efe4;
+}
+nav small,
+.account {
+  padding: 2px 0;
+}
+.account {
+  border-top: 1px solid var(--edge);
+  padding-top: 14px;
+  overflow-wrap: anywhere;
+}
+main {
+  max-width: 1070px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 48px clamp(24px, 5vw, 80px);
+}
+header {
+  padding-bottom: 8px;
+}
+header .caption {
+  margin-bottom: 6px;
+}
+.card,
+dialog {
+  padding: 26px 30px;
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  box-shadow: 0 2px 4px #293e2905;
+}
+.practice {
+  border-top: 1px solid var(--edge);
+  padding: 10px 0;
+  gap: 5px;
+}
+section .row + .practice {
+  margin-top: 20px;
+}
+.practice .title {
+  flex: 1;
+  gap: 0;
+  color: inherit;
+}
+.practice > small {
+  margin-right: 12px;
+}
+.number {
+  font-size: 13px;
+  width: 30px;
+  height: 30px;
+  flex: none;
+}
+.hint {
+  font-size: 14px;
+  color: var(--muted);
+  padding: 24px 0 4px;
+}
+dialog {
+  width: min(630px, 95vw);
+  color: inherit;
+  box-shadow: 0 20px 70px #112c2133;
+}
+dialog::backdrop {
+  background: #102e275c;
+}
+dialog > .row {
+  margin-bottom: 22px;
+}
+dialog input.minutes:not([type='checkbox']) {
+  width: 92px;
+}
+.login {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(ellipse at 30% 0, #e1eade, transparent 65%), #f7f5eb;
+}
+.login .card {
+  width: min(412px, 94vw);
+  padding: 38px;
+  box-shadow: 0 12px 48px #293e2910;
+}
+.login h1 {
+  font-size: 27px;
+}
+.empty {
+  min-height: 70vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  text-align: center;
+}
+.empty > svg {
+  width: 52px;
+  height: 52px;
+  color: var(--ink);
+  stroke-width: 1.2;
+}
+[role='alert'] {
+  background: #fcece6;
+  color: #813322;
+  border-radius: 10px;
+  padding: 12px 16px;
+}
+main > [role='alert'] {
+  position: sticky;
+  top: 10px;
+  margin-bottom: 20px;
+  z-index: 1;
+}
+@media (max-width: 900px) {
+  .layout {
+    grid-template-columns: 238px minmax(0, 1fr);
+  }
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .card {
+    padding: 18px;
+  }
+  .practice > small {
+    display: none;
+  }
+}
+@media (max-width: 680px) {
+  .layout {
+    display: block;
+  }
+  aside {
+    position: static;
+    height: auto;
+  }
+  nav {
+    max-height: 180px;
+    flex: auto;
+  }
+  main {
+    padding: 24px 14px;
+  }
+  dialog {
+    padding: 18px;
+  }
+  dialog .line {
+    flex-wrap: wrap;
+  }
+}

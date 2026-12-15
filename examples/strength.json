@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "set": {
+    "fields": [
+      "name",
+      "description",
+      "url"
+    ],
+    "rows": [
+      [
+        "Силовая тренировка",
+        "Короткая тренировка без оборудования",
+        ""
+      ]
+    ]
+  },
+  "practices": {
+    "fields": [
+      "id",
+      "ru",
+      "en",
+      "timed",
+      "supportsTicks",
+      "ticksByDefault",
+      "source",
+      "coefficient",
+      "unitLabel"
+    ],
+    "rows": [
+      [
+        "a",
+        "Разминка",
+        "Warm-up",
+        true,
+        false,
+        false,
+        "minutes",
+        0.1,
+        null
+      ],
+      [
+        "b",
+        "Приседания",
+        "Squats",
+        true,
+        true,
+        true,
+        "quantity",
+        0.5,
+        "повторы"
+      ],
+      [
+        "c",
+        "Утренний круг",
+        "Morning circuit",
+        true,
+        false,
+        false,
+        "completion",
+        0,
+        null
+      ]
+    ]
+  },
+  "steps": {
+    "fields": [
+      "parentId",
+      "practiceId",
+      "seconds"
+    ],
+    "rows": [
+      [
+        "c",
+        "a",
+        180
+      ],
+      [
+        "c",
+        "b",
+        60
+      ],
+      [
+        "c",
+        "b",
+        60
+      ]
+    ]
+  }
+}

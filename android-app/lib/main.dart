@@ -111,6 +111,8 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
   late final _formulas = {...widget.preferences.formulas};
   late TimerFocus _timerFocus = widget.preferences.timerFocus;
   late final _catalog = {...widget.preferences.catalog};
+  late final _sets = {...widget.preferences.sets};
+  String _selectedSet = defaultSetId;
   DateTime _day = calendarDay(DateTime.now());
   bool _showYesterday = false;
   late Future<List<DiaryDay>> _days = widget.store.days();
@@ -258,6 +260,24 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
       MaterialPageRoute(
         builder: (context) => CatalogScreen(
           initial: _active,
+          sets: _sets,
+          selectedSet: _selectedSet,
+          onSelect: (id) => _selectedSet = id,
+          onSetsChanged: () async {
+            final data = await widget.store.preferences();
+            if (mounted) {
+              setState(() {
+                _sets
+                  ..clear()
+                  ..addAll(data.sets);
+                _active.removeWhere((id) => data.catalog[id]?.archived == true);
+                if (!_sets.containsKey(_selectedSet)) {
+                  _selectedSet = defaultSetId;
+                }
+                _catalog.addAll(data.catalog);
+              });
+            }
+          },
           catalog: _catalog,
           formulas: _formulas,
           onFormulaChanged: (id, formula) async {

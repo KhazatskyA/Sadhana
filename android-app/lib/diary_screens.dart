@@ -6,12 +6,17 @@ import 'package:intl/intl.dart';
 import 'diary.dart';
 import 'diary_editor.dart';
 import 'practice_editor.dart';
+import 'set_controls.dart';
 import 'ui.dart';
 import 'points_settings.dart';
 
 class CatalogScreen extends StatefulWidget {
   const CatalogScreen({
     required this.initial,
+    required this.sets,
+    required this.selectedSet,
+    required this.onSelect,
+    required this.onSetsChanged,
     required this.catalog,
     required this.onChange,
     required this.onPracticeSaved,
@@ -23,6 +28,10 @@ class CatalogScreen extends StatefulWidget {
   final Map<String, PointsFormula> formulas;
   final Future<void> Function(String, PointsFormula?) onFormulaChanged;
   final Map<String, Practice> catalog;
+  final Map<String, PracticeSet> sets;
+  final String selectedSet;
+  final ValueChanged<String> onSelect;
+  final Future<void> Function() onSetsChanged;
   final Set<String> initial;
   final Future<void> Function(String, bool) onChange;
   final Future<Practice> Function(Practice) onPracticeSaved;
@@ -36,12 +45,27 @@ class _CatalogScreenState extends State<CatalogScreen> {
   final Set<String> _pending = {};
   late final _formulas = {...widget.formulas};
   late final _catalog = {...widget.catalog};
+  late String _selectedSet = widget.selectedSet;
+
+  void _select(String id) {
+    setState(() => _selectedSet = id);
+    widget.onSelect(id);
+  }
+
+  Map<String, Practice> get _current => {
+    for (final p in _catalog.values)
+      if (p.setId == _selectedSet ||
+          _selectedSet == defaultSetId && !widget.sets.containsKey(p.setId))
+        p.id: p,
+  };
 
   void _editPractice([Practice? practice]) {
     Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => PracticeEditor(
-          catalog: _catalog,
+          catalog: _current,
+          setId: _selectedSet,
+          sets: widget.sets,
           practice: practice,
           hasFormulaOverride: _formulas.containsKey(practice?.id),
           onSave: _savePractice,
@@ -138,7 +162,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final visible = _catalog.values.compositesFirst
+    final visible = _current.values.compositesFirst
         .where((practice) => !practice.archived)
         .toList();
     final activeCount = visible
@@ -170,21 +194,41 @@ class _CatalogScreenState extends State<CatalogScreen> {
               SizedBox(height: index == 0 ? Space.l : Space.s),
           itemBuilder: (context, index) {
             if (index == 0) {
-              return Text(
-                visible.isEmpty
-                    ? context.textFor(
-                        'Каталог пуст. Добавьте свою практику.',
-                        'The catalog is empty. Add your own practice.',
-                      )
-                    : context.textFor(
-                        'Включённые практики показываются на экране «Сегодня». '
-                            'Активно: $activeCount из ${visible.length}.',
-                        'Enabled practices appear on Today. '
-                            'Active: $activeCount of ${visible.length}.',
-                      ),
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: colors.onSurfaceVariant,
-                ),
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SetControls(
+                    sets: widget.sets,
+                    selected: _selectedSet,
+                    catalog: _catalog.values,
+                    onSelect: _select,
+                    onSaved: (id) async {
+                      await widget.onSetsChanged();
+                      if (!mounted) return;
+                      _catalog.addAll(widget.catalog);
+                      _selection.removeWhere(
+                        (key) => _catalog[key]?.archived == true,
+                      );
+                      _select(id);
+                    },
+                  ),
+                  Text(
+                    visible.isEmpty
+                        ? context.textFor(
+                            'Каталог пуст. Добавьте свою практику.',
+                            'The catalog is empty. Add your own practice.',
+                          )
+                        : context.textFor(
+                            'Включённые практики показываются на экране «Сегодня». '
+                                'Активно: $activeCount из ${visible.length}.',
+                            'Enabled practices appear on Today. '
+                                'Active: $activeCount of ${visible.length}.',
+                          ),
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                ],
               );
             }
             final practice = visible[index - 1];

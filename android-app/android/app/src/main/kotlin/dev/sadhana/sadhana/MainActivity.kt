@@ -53,6 +53,51 @@ class MainActivity : FlutterActivity() {
                         runOnUiThread { pickBackupFile(export, result) }
                         return@setMethodCallHandler
                     }
+                    if (call.method == "pickSetFile") {
+                        val export = call.argument<Boolean>("export") == true
+                        runOnUiThread {
+                            val intent = if (export) Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                                type = "application/json"
+                                putExtra(Intent.EXTRA_TITLE, "sadhana-set.json")
+                            } else Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "*/*" }
+                            pickDocument(intent, BACKUP_FILE_REQUEST, result)
+                        }
+                        return@setMethodCallHandler
+                    }
+                    if (call.method == "openSetLink") {
+                        val uri = Uri.parse(requireNotNull(call.argument<String>("url")))
+                        require(uri.scheme in listOf("https", "http") && !uri.host.isNullOrBlank())
+                        runOnUiThread {
+                            try {
+                                startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+                                result.success(null)
+                            } catch (e: Exception) {
+                                result.error("link", e.message, null)
+                            }
+                        }
+                        return@setMethodCallHandler
+                    }
+                    if (call.method == "readSetFile" || call.method == "writeSetFile") {
+                        val uri = documentUri(call.argument<String>("uri"))
+                        if (call.method == "readSetFile") {
+                            val bytes = ByteArray(512 * 1024 + 1)
+                            var size = 0
+                            checkNotNull(contentResolver.openInputStream(uri)).use { stream ->
+                                while (size < bytes.size) {
+                                    val count = stream.read(bytes, size, bytes.size - size)
+                                    if (count < 0) break
+                                    size += count
+                                }
+                            }
+                            require(size < bytes.size)
+                            result.success(bytes.copyOf(size))
+                        } else {
+                            val bytes = requireNotNull(call.argument<ByteArray>("bytes"))
+                            checkNotNull(contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
+                            result.success(null)
+                        }
+                        return@setMethodCallHandler
+                    }
                     if (call.method == "pickAudioFile") {
                         runOnUiThread {
                             pickDocument(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -68,6 +113,11 @@ class MainActivity : FlutterActivity() {
                                 PracticeAlarmScheduler.ensureScheduled(this, database)
                                 database.preferences() + ("audioFiles" to practiceAudio.names())
                             }
+                            "archiveSet" -> database.archiveSet(requireNotNull(call.argument<String>("id"))).also {
+                                PracticeAlarmScheduler.refresh(this, database)
+                            }
+                            "saveSet" -> database.saveSet(call.argument<String>("id"),
+                                requireNotNull(call.argument<String>("document")))
                             "savePractice" -> database.savePractice(call).also {
                                 PracticeAlarmScheduler.refresh(this, database)
                             }

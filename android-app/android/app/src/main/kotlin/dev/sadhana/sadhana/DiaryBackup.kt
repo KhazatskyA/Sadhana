@@ -159,6 +159,7 @@ internal class DiaryBackup(private val database: DiaryDatabase) {
         key == "interval" -> value.toLongOrNull()?.let { it > 0 } == true
         key.startsWith("wake_minutes:") -> value.toIntOrNull()?.let { it > 0 } == true
         key.startsWith("timer_settings:") -> readTimerSettings(key.removePrefix("timer_settings:"), value) != null
+        key.startsWith(SET_PREFIX) -> readSet(key.removePrefix(SET_PREFIX), value) != null
         key.startsWith("practice:") -> readPractice(key.removePrefix("practice:"), value) != null
         key.startsWith(PracticeAlarm.PREFIX) ->
             PracticeAlarm.read(key.removePrefix(PracticeAlarm.PREFIX), value) != null

@@ -79,6 +79,9 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
             "theme" to settings["theme"],
             "interval" to (settings["interval"]?.toLongOrNull()
                 ?.takeIf { it in 1..IntervalTickWave.MAX_INTERVAL_SECONDS } ?: 30L),
+            "sets" to settings.entries.mapNotNull { (key, value) ->
+                if (key.startsWith(SET_PREFIX)) readSet(key.removePrefix(SET_PREFIX), value) else null
+            },
             "catalog" to settings.entries.mapNotNull { (key, value) ->
                 if (key.startsWith("practice:")) readPractice(key.removePrefix("practice:"), value)
                 else null
@@ -213,7 +216,10 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
         val existingId = call.argument<String>("id")
         val id = existingId ?: "custom_${UUID.randomUUID()}"
         val steps = call.argument<List<Map<String, Any>>>("steps")?.takeIf { it.isNotEmpty() }
+        val setId = call.argument<String>("setId") ?: DEFAULT_SET
+        require(setId == DEFAULT_SET || setting("$SET_PREFIX$setId") != null)
         val value = JSONObject()
+            .put("setId", setId)
             .put("steps", steps?.let { JSONArray(it.map { step -> JSONObject(step) }) })
             .put("ru", call.argument<String>("ru")?.trim())
             .put("en", call.argument<String>("en")?.trim())
@@ -230,14 +236,15 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
         db.beginTransaction()
         try {
             val catalog = practiceOverrides().associateBy { it["id"] }
-            if (practice["archived"] == true || practice["timed"] != true || steps != null) {
+            val moving = (catalog[id]?.get("setId") ?: DEFAULT_SET) != setId
+            if (moving || practice["archived"] == true || practice["timed"] != true || steps != null) {
                 require(catalog.values.none { it["archived"] != true && id in it.memberIds() })
             }
             if (practice["archived"] != true) {
                 for (member in practice.memberIds()) {
                     val child = catalog[member]
-                    require(if (child == null) !member.startsWith("custom_")
-                        else child["archived"] != true && child["timed"] == true && child.memberIds().isEmpty())
+                    require(if (child == null) setId == DEFAULT_SET && !member.startsWith("custom_")
+                        else child["setId"] == setId && child["archived"] != true && child["timed"] == true && child.memberIds().isEmpty())
                 }
             }
             setSetting("practice:$id", value)
@@ -471,7 +478,7 @@ internal fun readPractice(id: String, value: String): Map<String, Any?>? {
             source == "quantity" && unitLabel.isNullOrEmpty()
         ) return null
         mapOf(
-            "id" to id, "ru" to ru, "en" to en,
+            "id" to id, "setId" to setting.optString("setId", DEFAULT_SET), "ru" to ru, "en" to en,
             "steps" to steps,
             "timed" to timed, "supportsTicks" to supportsTicks, "ticksByDefault" to ticksByDefault,
             "source" to source, "coefficient" to coefficient, "unitLabel" to unitLabel, "archived" to archived
