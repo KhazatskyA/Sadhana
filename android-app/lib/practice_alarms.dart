@@ -150,7 +150,7 @@ class TimeRing extends StatelessWidget {
     final dark = colors.brightness == Brightness.dark;
     final ink = done
         ? const Color(0xFFFFF8EE)
-        : due
+        : due && !dark
         ? colors.accentInk
         : colors.onSurface;
     TextStyle hand(double size) => TextStyle(
@@ -293,7 +293,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
       children: [
         ListView(
           key: const PageStorageKey('schedule'),
-          padding: Space.page.copyWith(bottom: 104),
+          padding: Space.page.copyWith(top: 0, bottom: 104),
           children: [
             if (sessions.any((session) => session.enabled)) ...[
               if (_permissions?.exact == false)
@@ -329,7 +329,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
               )
             else
               Padding(
-                padding: const EdgeInsets.only(bottom: Space.m),
+                padding: const EdgeInsets.only(bottom: Space.xl),
                 child: Text(
                   context.textFor(
                     'Занятие звонит в своё время и появляется на «Сегодня». '

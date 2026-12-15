@@ -402,12 +402,6 @@ class TodayScreen extends StatelessWidget {
                   '$doneSessions из ${sessions.length}',
                   '$doneSessions of ${sessions.length}',
                 ),
-          trailing: onSchedule == null
-              ? null
-              : InkLink(
-                  context.textFor('Изменить', 'Edit'),
-                  onPressed: onSchedule!,
-                ),
           [
             if (sessions.isEmpty)
               Text(
@@ -614,6 +608,7 @@ class _FoldSection extends StatelessWidget {
                 child: Row(
                   children: [
                     Flexible(
+                      flex: 3,
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
                         alignment: AlignmentDirectional.centerStart,
@@ -626,7 +621,7 @@ class _FoldSection extends StatelessWidget {
                             style: TextStyle(
                               fontFamily: handFont,
                               fontWeight: FontWeight.w700,
-                              fontSize: 25,
+                              fontSize: 30,
                               height: 1.1,
                               color: colors.onSurface,
                             ),
