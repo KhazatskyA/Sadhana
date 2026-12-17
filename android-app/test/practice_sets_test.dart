@@ -49,12 +49,29 @@ void main() {
     expect(parseSet(data)['practices'][1]['steps'][1]['seconds'], 120);
   });
 
+  test('personal sessions stay out of default set exports', () {
+    final data = exportSet(const PracticeSet(defaultSetId, 'Yoga'), [
+      ...practices,
+      const Practice(
+        'local-session',
+        'Личное',
+        'Personal',
+        setId: scheduleSetId,
+        timed: true,
+        steps: [PracticeStep('svadhyaya', 0)],
+      ),
+    ]);
+    expect(parseSet(data)['practices'], hasLength(practices.length));
+    expect(data, isNot(contains('Personal')));
+  });
+
   test(
     'transport and file example, invalid references, unsupported fields and links',
     () {
       expect(parseSet(example)['practices'][2]['steps'].length, 3);
       for (final change in <void Function(dynamic)>[
         (d) => d['steps']['rows'][0][1] = 'c',
+        (d) => d['practices']['rows'][0][3] = false,
         (d) => d['practices']['rows'][1][0] = 'a',
         (d) => d['set']['rows'][0][0] = '  ',
         (d) => d['set']['rows'][0][2] = 'file:///private',
@@ -114,7 +131,7 @@ void main() {
 
       await tester.pumpWidget(const SadhanaApp());
       await tester.pumpAndSettle();
-      await tap(find.text('Edit list'));
+      await tap(find.byTooltip('Edit list'));
       await tap(find.byTooltip('Manage sets'));
       await tap(find.text('Create set'));
       await tap(find.text('Save'));

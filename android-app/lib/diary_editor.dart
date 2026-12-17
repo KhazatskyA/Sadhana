@@ -231,23 +231,9 @@ class _EntryEditorState extends State<EntryEditor> {
                     ),
                   ),
                 ],
-                SectionLabel(
-                  context.textFor('Рейтинг', 'Rating'),
-                  trailing: readOnly || _rating == defaultRating
-                      ? null
-                      : Text(
-                          ratingLabel(context, _rating) ??
-                              context.textFor(
-                                'Прежняя оценка — $_rating из 9',
-                                'Previous rating — $_rating of 9',
-                              ),
-                        ),
-                ),
+                SectionLabel(context.textFor('Оценка', 'Rating')),
                 if (readOnly)
-                  Text(
-                    ratingLabel(context, _rating) ?? '$_rating / 9',
-                    style: theme.textTheme.headlineSmall,
-                  )
+                  Text('$_rating / 9', style: theme.textTheme.headlineSmall)
                 else
                   RatingPicker(
                     value: _rating,

@@ -103,6 +103,9 @@ internal data class PracticeAlarm(
 internal object PracticeAlarmScheduler {
     const val OPEN_TODAY = "dev.sadhana.sadhana.OPEN_TODAY"
     const val OPEN_RINGING_ALARM = "dev.sadhana.sadhana.OPEN_RINGING_ALARM"
+    const val START_SESSION = "dev.sadhana.sadhana.START_SESSION"
+    const val SESSION_ID = "sessionId"
+    private const val SNOOZES = "snoozes"
     private const val FIRE = "dev.sadhana.sadhana.PRACTICE_ALARM"
     private const val TOKEN = "token"
     private const val WHEN = "when"
@@ -118,7 +121,7 @@ internal object PracticeAlarmScheduler {
     fun refresh(context: Context, database: DiaryDatabase, now: Long = System.currentTimeMillis()) {
         val manager = context.getSystemService(AlarmManager::class.java)
         val next = if (WakeAlarm.canSchedule(context)) {
-            upcoming(database, now).minOfOrNull { it.first }
+            upcoming(context, database, now).minOfOrNull { it.first }
         } else null
         val state = state(context)
         if (next == null) {
@@ -142,10 +145,40 @@ internal object PracticeAlarmScheduler {
         val alarm: PracticeAlarm,
         val names: List<String>,
         val compositeNames: List<String>,
-        val russian: Boolean
+        val russian: Boolean,
+        val sessionId: String?
     )
 
-    private fun upcoming(database: DiaryDatabase, after: Long): List<Pair<Long, Reminder>> {
+    /** Rings [alarmIds] once more at [at], besides their usual times. */
+    fun snooze(context: Context, alarmIds: Collection<String>, at: Long) {
+        val database = DiaryDatabase.open(context)
+        synchronized(database) {
+            val snoozes = JSONObject(state(context).getString(SNOOZES, null) ?: "{}")
+            for (id in alarmIds) snoozes.put(id, at)
+            state(context).edit().putString(SNOOZES, snoozes.toString()).apply()
+            refresh(context, database)
+        }
+    }
+
+    private fun snoozes(context: Context): Map<String, Long> {
+        val value = JSONObject(state(context).getString(SNOOZES, null) ?: "{}")
+        return value.keys().asSequence().associateWith { value.getLong(it) }
+    }
+
+    private fun dropSnoozes(context: Context, until: Long) {
+        val kept = JSONObject(snoozes(context).filterValues { it > until })
+        state(context).edit().putString(SNOOZES, kept.toString()).apply()
+    }
+
+    fun startSession(context: Context, id: String): PendingIntent = PendingIntent.getActivity(
+        context, id.hashCode(), Intent(context, MainActivity::class.java).apply {
+            action = START_SESSION
+            putExtra(SESSION_ID, id)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    )
+
+    private fun upcoming(context: Context, database: DiaryDatabase, after: Long): List<Pair<Long, Reminder>> {
         val alarms = database.practiceAlarms().filter { it.enabled }
         if (alarms.isEmpty()) return emptyList()
         val overrides = database.practiceOverrides().associateBy { it["id"] }
@@ -154,6 +187,7 @@ internal object PracticeAlarmScheduler {
         return alarms.mapNotNull { alarm ->
             val names = mutableListOf<String>()
             val compositeNames = mutableListOf<String>()
+            var sessionId: String? = null
             for (practice in alarm.practices) {
                 val override = overrides[practice.id]
                 val name = when {
@@ -163,11 +197,19 @@ internal object PracticeAlarmScheduler {
                     russian -> practice.ru
                     else -> practice.en
                 }
-                if ((override?.get("steps") as? List<*>)?.isNotEmpty() == true) compositeNames.add(name)
-                else names.add(name)
+                if ((override?.get("steps") as? List<*>)?.isNotEmpty() == true) {
+                    compositeNames.add(name)
+                    sessionId = practice.id
+                } else names.add(name)
             }
             if (names.isEmpty() && compositeNames.isEmpty()) null
-            else alarm.nextAfter(after) to Reminder(alarm, names, compositeNames, russian)
+            else Reminder(alarm, names, compositeNames, russian,
+                sessionId.takeIf { names.isEmpty() && compositeNames.size == 1 })
+        }.flatMap { reminder ->
+            listOfNotNull(
+                reminder.alarm.nextAfter(after) to reminder,
+                snoozes(context)[reminder.alarm.id]?.takeIf { it > after }?.let { it to reminder }
+            )
         }
     }
 
@@ -200,16 +242,24 @@ internal object PracticeAlarmScheduler {
                     val scheduled = intent.getLongExtra(WHEN, 0)
                     val now = System.currentTimeMillis()
                     val due = if (scheduled in 1..now) {
-                        upcoming(database, scheduled - 1).filter { it.first == scheduled }
+                        upcoming(context, database, scheduled - 1).filter { it.first == scheduled }
+                            // A session done or started earlier today stays quiet.
+                            .filter { (_, reminder) ->
+                                val id = reminder.sessionId
+                                id == null || !database.sessionDoneToday(id) &&
+                                    PracticeTimer(context).session()?.get("practiceId") != id
+                            }
                     } else emptyList()
+                    dropSnoozes(context, now)
                     refresh(context, database, now)
                     val startedAt = SystemClock.elapsedRealtime()
                     PracticeAlarmService.ring(context, due.map { (_, reminder) ->
                         RingingPracticeAlarm(
                             reminder.alarm.id, reminder.names, reminder.russian, reminder.alarm.sound,
-                            startedAt + reminder.alarm.ringMinutes * 60_000L, reminder.compositeNames
+                            startedAt + reminder.alarm.ringMinutes * 60_000L, reminder.compositeNames,
+                            reminder.sessionId
                         )
-                    })
+                    }, silent = PracticeTimer(context).session() != null)
                 }
             } catch (exception: RuntimeException) {
                 Log.e("PracticeAlarm", "Could not dispatch practice alarms", exception)

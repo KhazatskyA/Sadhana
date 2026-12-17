@@ -5,6 +5,7 @@ import java.util.UUID
 import org.json.JSONObject
 
 internal const val DEFAULT_SET = "default"
+internal const val SCHEDULE_SET = "schedule"
 internal const val SET_PREFIX = "practice_set:"
 
 internal fun readSet(id: String, value: String): Map<String, String>? = runCatching {
@@ -67,8 +68,13 @@ internal fun DiaryDatabase.archiveSet(id: String) {
     val db = writableDatabase
     db.beginTransaction()
     try {
-        for (practice in practiceOverrides()) {
-            if (practice["setId"] != id) continue
+        val catalog = practiceOverrides()
+        val members = catalog.filter { it["setId"] == id }
+        val ids = members.map { it["id"] as String }.toSet()
+        require(catalog.none {
+            it["archived"] != true && it["setId"] == SCHEDULE_SET && it.memberIds().any(ids::contains)
+        })
+        for (practice in members) {
             val key = practice["id"] as String
             val value = JSONObject(requireNotNull(setting("practice:$key")))
             setSetting("practice:$key", value.put("archived", true).toString())

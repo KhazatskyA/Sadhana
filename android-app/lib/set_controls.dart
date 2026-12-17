@@ -91,6 +91,24 @@ class _SetControlsState extends State<SetControls> {
     try {
       switch (action) {
         case _Action.archive:
+          final ids = widget.catalog
+              .where((p) => p.setId == set.id)
+              .map((p) => p.id)
+              .toSet();
+          for (final p in widget.catalog) {
+            if (!p.archived &&
+                p.setId == scheduleSetId &&
+                p.steps.any((step) => ids.contains(step.practiceId))) {
+              final name = context.practiceTitle(p);
+              _message(
+                tr(
+                  'Сначала уберите практики этого набора из занятия «$name».',
+                  'Remove this set’s practices from “$name” first.',
+                ),
+              );
+              return;
+            }
+          }
           if (!await confirmDestructive(
                 context,
                 title: tr('Удалить набор?', 'Delete set?'),

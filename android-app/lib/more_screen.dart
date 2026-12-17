@@ -2,12 +2,12 @@ import 'package:flutter/material.dart';
 
 import 'ui.dart';
 
-/// Everything that is not part of the daily diary: catalog, reminders,
+/// Everything that is not part of the daily diary: history, catalog,
 /// sounds, language, theme and backups.
 class MoreScreen extends StatelessWidget {
   const MoreScreen({
     required this.onCatalog,
-    required this.onAlarms,
+    required this.onHistory,
     required this.onSounds,
     required this.onLanguage,
     required this.onBackup,
@@ -17,7 +17,7 @@ class MoreScreen extends StatelessWidget {
   });
 
   final VoidCallback onCatalog;
-  final VoidCallback onAlarms;
+  final VoidCallback onHistory;
   final VoidCallback onSounds;
   final ValueChanged<String> onLanguage;
   final ThemeMode themeMode;
@@ -62,10 +62,19 @@ class MoreScreen extends StatelessWidget {
       padding: Space.page,
       children: [
         SectionLabel(
-          context.textFor('Практики', 'Practices'),
+          context.textFor('Дневник', 'Diary'),
           padding: const EdgeInsets.only(bottom: Space.s),
         ),
         group([
+          tile(
+            icon: Doodle.calendar,
+            title: context.textFor('История', 'History'),
+            subtitle: context.textFor(
+              'Все записи по дням',
+              'Every entry by day',
+            ),
+            onTap: onHistory,
+          ),
           tile(
             icon: Doodle.checklist,
             title: context.textFor('Каталог практик', 'Practice catalog'),
@@ -74,15 +83,6 @@ class MoreScreen extends StatelessWidget {
               'What Today shows, points formulas',
             ),
             onTap: onCatalog,
-          ),
-          tile(
-            icon: Doodle.alarm,
-            title: context.textFor('Будильники', 'Alarms'),
-            subtitle: context.textFor(
-              'Напоминания и расписание практик',
-              'Reminders and practice schedule',
-            ),
-            onTap: onAlarms,
           ),
         ]),
         SectionLabel(context.textFor('Приложение', 'App')),

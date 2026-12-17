@@ -82,7 +82,8 @@ class Practice {
   final List<PracticeStep> steps;
 
   bool get isComposite => steps.isNotEmpty;
-  bool get canBeStep => timed && !archived && !isComposite;
+  bool get canBeSessionStep => !archived && !isComposite;
+  bool get canBeStep => timed && canBeSessionStep;
   int get totalSeconds => steps.fold(0, (total, step) => total + step.seconds);
 
   String title(bool russian) => russian ? ru : en;
@@ -309,6 +310,8 @@ class TimerSettings {
 enum TimerFocus { minutes, seconds }
 
 const defaultSetId = 'default';
+/// Personal sessions can combine several sets and are never exported.
+const scheduleSetId = 'schedule';
 
 class PracticeSet {
   const PracticeSet(this.id, this.name, {this.description = '', this.url = ''});
@@ -545,15 +548,17 @@ class DiaryStore {
     UiSounds.play(UiSound.check);
   }
 
-  Future<void> saveComposite(
+  /// Returns the run that groups the saved entries.
+  Future<String> saveComposite(
     String practiceId,
     List<Map<String, Object?>> entries,
   ) async {
-    await _database.invokeMethod('saveComposite', {
+    final run = await _database.invokeMethod<String>('saveComposite', {
       'practiceId': practiceId,
       'entries': entries,
     });
     UiSounds.play(UiSound.check);
+    return run!;
   }
 
   Future<void> delete(DiaryEntry entry) async {
@@ -582,6 +587,9 @@ class DiaryStore {
   /// countdown) to [seconds] after its start, or clears it.
   Future<void> setTimerWake(int? seconds) =>
       _timer.invokeMethod('setWake', {'seconds': seconds});
+
+  /// «pause», «resume» or «next» for a running session.
+  Future<void> timerControl(String method) => _timer.invokeMethod(method);
 
   Future<int> timerElapsed() async =>
       (await _timer.invokeMethod<int>('elapsed'))!;

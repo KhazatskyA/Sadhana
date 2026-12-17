@@ -42,8 +42,8 @@ void main() {
       await tester.pumpWidget(const SadhanaApp());
       await tester.pumpAndSettle();
       final tabs = language == 'ru'
-          ? ['История', 'Прогресс', 'Ещё']
-          : ['History', 'Progress', 'More'];
+          ? ['Расписание', 'Прогресс', 'Ещё']
+          : ['Schedule', 'Progress', 'More'];
       for (final tab in tabs) {
         await tester.tap(find.text(tab).last);
         await tester.pumpAndSettle();

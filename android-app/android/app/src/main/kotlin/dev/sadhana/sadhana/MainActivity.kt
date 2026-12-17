@@ -30,6 +30,7 @@ class MainActivity : FlutterActivity() {
     private var documentPickerResult: MethodChannel.Result? = null
     private var notificationPermissionResult: MethodChannel.Result? = null
     private var openTodayPending = false
+    private var sessionPending: String? = null
     private val practiceTimer by lazy { PracticeTimer(applicationContext) }
     private val practiceAudio by lazy { PracticeAudio(applicationContext) }
     private val timerSounds by lazy { TimerSoundSettings(applicationContext) }
@@ -215,7 +216,8 @@ class MainActivity : FlutterActivity() {
                             val plan = call.argument<List<Map<String, Any?>>>("steps")?.let { items ->
                                 CompositePlan(russian, items.map {
                                     CompositePlan.Step(it["practiceId"] as String, it["title"] as String,
-                                        it["seconds"] as Int, (it["intervalSeconds"] as Number?)?.toLong())
+                                        it["seconds"] as Int, (it["intervalSeconds"] as Number?)?.toLong(),
+                                        it["open"] == true)
                                 })
                             }
                             if ((wakeSeconds != null || plan != null) && !WakeAlarm.canSchedule(this)) {
@@ -235,6 +237,22 @@ class MainActivity : FlutterActivity() {
                             result.success(null)
                         }
                         "session" -> result.success(practiceTimer.session())
+                        "pause" -> {
+                            practiceTimer.pause()
+                            restartTimerService()
+                            result.success(null)
+                        }
+                        "resume" -> {
+                            practiceTimer.resume()
+                            restartTimerService()
+                            result.success(null)
+                        }
+                        "next" -> {
+                            check(!practiceTimer.paused())
+                            practiceTimer.skip()
+                            restartTimerService()
+                            result.success(null)
+                        }
                         "elapsed" -> result.success(practiceTimer.elapsed())
                         "finish" -> {
                             val elapsed = practiceTimer.elapsed()
@@ -309,6 +327,11 @@ class MainActivity : FlutterActivity() {
                 try {
                     val russian = call.argument<Boolean>("russian") == true
                     when (call.method) {
+                        "consumeStartSession" -> {
+                            val session = sessionPending
+                            sessionPending = null
+                            result.success(session)
+                        }
                         "consumeOpenToday" -> {
                             val openToday = openTodayPending
                             openTodayPending = false
@@ -372,6 +395,12 @@ class MainActivity : FlutterActivity() {
             true
         }
         PracticeAlarmScheduler.OPEN_TODAY -> true
+        PracticeAlarmScheduler.START_SESSION -> {
+            stopService(Intent(this, PracticeAlarmService::class.java))
+            getSystemService(android.app.NotificationManager::class.java).cancel(PracticeAlarmService.NOTIFICATION_ID)
+            sessionPending = intent.getStringExtra(PracticeAlarmScheduler.SESSION_ID)
+            true
+        }
         else -> false
     }
 
@@ -499,6 +528,14 @@ class MainActivity : FlutterActivity() {
         WakeAlarm.cancel(this)
         if (seconds != null) WakeAlarm.schedule(this, startedAt + seconds * 1_000L)
         practiceTimer.setWakeSeconds(seconds)
+    }
+
+    /** The service rereads the session: a pause, a moved start or a shorter step. */
+    private fun restartTimerService() {
+        val start = checkNotNull(practiceTimer.startedAt()) { "No running timer" }
+        val plan = checkNotNull(practiceTimer.plan()) { "No plan" }
+        val intent = IntervalTimerService.intent(this, start, null, plan.russian)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
     }
 
     private fun stopTimer() {

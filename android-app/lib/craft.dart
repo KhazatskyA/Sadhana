@@ -15,6 +15,7 @@ enum Doodle {
   calendar,
   check,
   checklist,
+  chevron,
   diya,
   hands,
   hourglass,
