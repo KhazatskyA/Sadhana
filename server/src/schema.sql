@@ -53,3 +53,11 @@ CREATE TABLE IF NOT EXISTS editors(
   set_id INTEGER NOT NULL REFERENCES sets(id) ON DELETE CASCADE,
   PRIMARY KEY(admin,set_id)
 );
+CREATE TABLE IF NOT EXISTS step_ticks(
+  set_id INTEGER NOT NULL,
+  parent_id TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  tick_seconds INTEGER NOT NULL CHECK(tick_seconds BETWEEN 0 AND 2147483647),
+  PRIMARY KEY(set_id,parent_id,position),
+  FOREIGN KEY(set_id,parent_id,position) REFERENCES steps(set_id,parent_id,position) ON DELETE CASCADE
+);

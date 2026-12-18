@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "set": {
+    "fields": ["name", "description", "url"],
+    "rows": [
+      ["Базовые практики йоги", "12 минут в удобной позе на стуле или коврике. Дышите ровно, без усилия и задержек. Позвольте звукам уйти на второй план. Сосредоточьтесь на ощущении вдоха.", "https://yoga.dasa.ncsu.edu/fundamentals/the-eight-limbs/"]
+    ]
+  },
+  "practices": {
+    "fields": ["id", "ru", "en", "timed", "supportsTicks", "ticksByDefault", "source", "coefficient", "unitLabel"],
+    "rows": [
+      ["asana", "Асана — устойчивая поза сидя", "Asana — steady seated posture", true, false, false, "minutes", 0.1, null],
+      ["pranayama", "Пранаяма — ровное дыхание", "Pranayama — even breathing", true, false, false, "minutes", 0.1, null],
+      ["pratyahara", "Пратьяхара — внимание внутрь", "Pratyahara — turning inward", true, false, false, "minutes", 0.1, null],
+      ["dharana", "Дхарана — внимание на вдохе", "Dharana — focus on the inhale", true, false, false, "minutes", 0.1, null],
+      ["session", "От позы к сосредоточению", "From posture to concentration", true, false, false, "completion", 0, null]
+    ]
+  },
+  "steps": {
+    "fields": ["parentId", "practiceId", "seconds"],
+    "rows": [
+      ["session", "asana", 180],
+      ["session", "pranayama", 180],
+      ["session", "pratyahara", 120],
+      ["session", "dharana", 240]
+    ]
+  }
+}

@@ -39,9 +39,9 @@ class DiaryBackupTest : InstrumentationTestCase() {
             assertEquals(listOf(practiceId), source.preferences()["active"])
             source.writableDatabase.execSQL(
                 """
-                INSERT INTO entries (id, practice_id, day, saved_at, offset_minutes, rating,
+                INSERT INTO entries (id, practice_id, day, saved_at, offset_minutes, rating, start_minute,
                                      duration_seconds, measured, comment, quantity, unit_label)
-                VALUES (7, ?, '2026-11-10', 1794319200000, 180, 0, 61, 1, 'Morning', 12, 'reps')
+                VALUES (7, ?, '2026-11-10', 1794319200000, 180, 0, 485, 61, 1, 'Morning', 12, 'reps')
                 """.trimIndent(),
                 arrayOf(practiceId)
             )
@@ -101,6 +101,7 @@ class DiaryBackupTest : InstrumentationTestCase() {
                 ), target.preferences()["timerSettings"])
                 assertEquals(source.days(), target.days())
                 val entry = target.practiceEntries(practiceId).single()
+                assertEquals(485, entry["start_minute"])
                 assertEquals(12L, entry["quantity"])
                 assertEquals("reps", entry["unit_label"])
                 assertEquals(source.practiceEntries(practiceId), target.practiceEntries(practiceId))
@@ -130,7 +131,7 @@ class DiaryBackupTest : InstrumentationTestCase() {
                 "saveComposite", mapOf("practiceId" to id, "entries" to items)
             ))
             try {
-                save(rows.mapIndexed { index, row -> if (index == 0) row + ("rating" to 2) else row })
+                save(rows.mapIndexed { index, row -> if (index == 0) row + ("rating" to 10) else row })
                 fail("Invalid rating should roll back the entire set")
             } catch (_: IllegalArgumentException) {
                 assertTrue(source.days().isEmpty())
@@ -170,7 +171,7 @@ class DiaryBackupTest : InstrumentationTestCase() {
             old.version = 1
         }
         DiaryDatabase(context, databaseName).use { database ->
-            assertEquals(3, database.readableDatabase.version)
+            assertEquals(4, database.readableDatabase.version)
             assertEquals(listOf("running"), database.preferences()["active"])
             val entry = database.practiceEntries("running").single()
             assertEquals(2.5, entry["distance_km"])

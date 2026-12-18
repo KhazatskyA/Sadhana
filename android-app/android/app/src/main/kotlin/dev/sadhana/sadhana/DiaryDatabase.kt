@@ -18,7 +18,7 @@ import org.json.JSONObject
 internal class PastDayException : IllegalStateException()
 
 internal class DiaryDatabase(context: Context, databaseName: String = "diary.db") :
-    SQLiteOpenHelper(context, databaseName, null, 3) {
+    SQLiteOpenHelper(context, databaseName, null, 4) {
 
     companion object {
         private const val EDITABLE_ENTRY = "id = ? AND day IN (?, ?)"
@@ -40,6 +40,7 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
                 day TEXT NOT NULL,
                 saved_at INTEGER NOT NULL,
                 offset_minutes INTEGER NOT NULL,
+                start_minute INTEGER CHECK(start_minute BETWEEN 0 AND 1439),
                 rating INTEGER NOT NULL CHECK (rating BETWEEN 0 AND 9),
                 duration_seconds INTEGER CHECK (duration_seconds >= 0),
                 measured INTEGER NOT NULL CHECK (measured IN (0, 1)),
@@ -65,6 +66,9 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
             db.execSQL("ALTER TABLE entries ADD COLUMN composite_id TEXT")
             db.execSQL("ALTER TABLE entries ADD COLUMN run_id TEXT")
         }
+        if (oldVersion < 4) {
+            db.execSQL("ALTER TABLE entries ADD COLUMN start_minute INTEGER CHECK(start_minute BETWEEN 0 AND 1439)")
+        }
     }
 
     fun preferences(): Map<String, Any?> {
@@ -79,8 +83,11 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
             "theme" to settings["theme"],
             "interval" to (settings["interval"]?.toLongOrNull()
                 ?.takeIf { it in 1..IntervalTickWave.MAX_INTERVAL_SECONDS } ?: 30L),
+            "defaultSetUid" to setUid(DEFAULT_SET),
             "sets" to settings.entries.mapNotNull { (key, value) ->
-                if (key.startsWith(SET_PREFIX)) readSet(key.removePrefix(SET_PREFIX), value) else null
+                if (!key.startsWith(SET_PREFIX)) return@mapNotNull null
+                val id = key.removePrefix(SET_PREFIX)
+                readSet(id, value)?.plus("uid" to setUid(id))
             },
             "catalog" to settings.entries.mapNotNull { (key, value) ->
                 if (key.startsWith("practice:")) readPractice(key.removePrefix("practice:"), value)
@@ -222,6 +229,10 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
             else setId == DEFAULT_SET || setting("$SET_PREFIX$setId") != null)
         val value = JSONObject()
             .put("setId", setId)
+            .put("remoteId", existingId?.let { previous ->
+                setting("practice:$previous")?.let { JSONObject(it) }
+                    ?.takeIf { it.optString("setId") == setId }?.opt("remoteId")
+            })
             .put("steps", steps?.let { JSONArray(it.map { step -> JSONObject(step) }) })
             .put("ru", call.argument<String>("ru")?.trim())
             .put("en", call.argument<String>("en")?.trim())
@@ -291,8 +302,9 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
             "entries",
             arrayOf("id", "practice_id", "day", "saved_at", "offset_minutes", "rating",
                 "duration_seconds", "measured", "distance_km", "comment", "quantity", "unit_label",
-                "composite_id", "run_id"),
-            filter, args, null, null, "day DESC, saved_at DESC, id DESC"
+                "composite_id", "run_id", "start_minute"),
+            filter, args, null, null,
+            "day DESC, COALESCE(start_minute, (saved_at / 60000 + offset_minutes) % 1440) DESC, saved_at DESC, id DESC"
         ).use { cursor ->
             buildList {
                 while (cursor.moveToNext()) {
@@ -310,7 +322,8 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
                         "quantity" to if (cursor.isNull(10)) null else cursor.getLong(10),
                         "unit_label" to cursor.getString(11),
                         "composite_id" to cursor.getString(12),
-                        "run_id" to cursor.getString(13)
+                        "run_id" to cursor.getString(13),
+                        "start_minute" to if (cursor.isNull(14)) null else cursor.getInt(14)
                     ))
                 }
             }
@@ -362,6 +375,10 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
         val unitLabel = call.argument<String>("unit_label")
         require(quantity == null || !unitLabel.isNullOrBlank())
         val values = ContentValues().apply {
+            call.argument<Int>("start_minute")?.let {
+                require(it in 0..1439)
+                put("start_minute", it)
+            }
             put("rating", rating)
             put("duration_seconds", call.argument<Number>("duration_seconds")?.toLong())
             put("measured", if (call.argument<Boolean>("measured") == true) 1 else 0)
@@ -486,7 +503,13 @@ internal fun readPractice(id: String, value: String): Map<String, Any?>? {
                 val seconds = item.getLong("seconds")
                 // 0 seconds: the step lasts until the person moves on («по готовности»).
                 if (child.isBlank() || child == id || seconds !in 0..Int.MAX_VALUE || seconds % 60L != 0L) return null
-                mapOf("practiceId" to child, "seconds" to seconds.toInt())
+                val step = mutableMapOf<String, Any>("practiceId" to child, "seconds" to seconds.toInt())
+                if (!item.isNull("tickSeconds")) {
+                    val ticks = item.get("tickSeconds")
+                    if (ticks !is Int || ticks < 0) return null
+                    step["tickSeconds"] = ticks
+                }
+                step
             }
         }
         if (ru.isEmpty() || en.isEmpty() || !validPointsFormula(source, coefficient) ||
@@ -496,6 +519,7 @@ internal fun readPractice(id: String, value: String): Map<String, Any?>? {
         // The schedule-only app saved sessions without a set identifier.
         val legacySet = if (steps.isNotEmpty()) SCHEDULE_SET else DEFAULT_SET
         mapOf(
+            "remoteId" to setting.optString("remoteId").ifEmpty { null },
             "id" to id, "setId" to setting.optString("setId", legacySet), "ru" to ru, "en" to en,
             "steps" to steps,
             "timed" to timed, "supportsTicks" to supportsTicks, "ticksByDefault" to ticksByDefault,

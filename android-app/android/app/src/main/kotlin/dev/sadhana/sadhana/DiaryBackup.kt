@@ -18,6 +18,7 @@ internal class InvalidDiaryBackup : IllegalArgumentException()
 internal class DiaryBackup(private val database: DiaryDatabase) {
     // The database channel holds the shared helper's lock for the whole operation.
     fun exportTo(openOutput: () -> OutputStream) {
+        database.setUid(DEFAULT_SET)
         val file = File(database.writableDatabase.path)
         database.close() // Flush SQLite's WAL before copying the main file.
         check(File("${file.path}-wal").length() == 0L) { "SQLite WAL was not checkpointed" }
@@ -105,7 +106,7 @@ internal class DiaryBackup(private val database: DiaryDatabase) {
                     if (cursor.getType(index) != Cursor.FIELD_TYPE_INTEGER) return null
                     values.put(column, cursor.getLong(index))
                 }
-                "duration_seconds", "quantity" -> {
+                "duration_seconds", "quantity", "start_minute" -> {
                     if (cursor.isNull(index)) continue
                     if (cursor.getType(index) != Cursor.FIELD_TYPE_INTEGER) return null
                     values.put(column, cursor.getLong(index))
@@ -159,6 +160,7 @@ internal class DiaryBackup(private val database: DiaryDatabase) {
         key == "interval" -> value.toLongOrNull()?.let { it > 0 } == true
         key.startsWith("wake_minutes:") -> value.toIntOrNull()?.let { it > 0 } == true
         key.startsWith("timer_settings:") -> readTimerSettings(key.removePrefix("timer_settings:"), value) != null
+        key.startsWith(SET_UID_PREFIX) -> setUidPattern.matches(value)
         key.startsWith(SET_PREFIX) -> readSet(key.removePrefix(SET_PREFIX), value) != null
         key.startsWith("practice:") -> readPractice(key.removePrefix("practice:"), value) != null
         key.startsWith(PracticeAlarm.PREFIX) ->
@@ -178,7 +180,7 @@ internal class DiaryBackup(private val database: DiaryDatabase) {
         val requiredEntryColumns = setOf("id", "practice_id", "day", "saved_at", "rating")
         val entryColumns = requiredEntryColumns +
             listOf("offset_minutes", "measured", "duration_seconds", "distance_km", "comment",
-                "quantity", "unit_label", "composite_id", "run_id")
+                "quantity", "unit_label", "composite_id", "run_id", "start_minute")
         val preferenceColumns = mapOf(
             "active" to listOf("id"),
             "settings" to listOf("key", "value")

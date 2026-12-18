@@ -8,25 +8,25 @@ import 'diary.dart';
 import 'practice_sets.dart';
 import 'ui.dart';
 
-enum _Action { create, edit, export, import, upload, download, open, archive }
-
-class SetControls extends StatefulWidget {
-  const SetControls({
+class CatalogScreen extends StatefulWidget {
+  const CatalogScreen({
     required this.sets,
-    required this.selected,
+    required this.defaultUid,
     required this.catalog,
-    required this.onSelect,
+    required this.detail,
     required this.onSaved,
+    this.server = const SetServer(),
     super.key,
   });
   final Map<String, PracticeSet> sets;
-  final String selected;
+  final String defaultUid;
   final Iterable<Practice> catalog;
-  final ValueChanged<String> onSelect;
-  final Future<void> Function(String) onSaved;
+  final Widget Function(PracticeSet) detail;
+  final Future<void> Function() onSaved;
+  final SetServer server;
 
   @override
-  State<SetControls> createState() => _SetControlsState();
+  State<CatalogScreen> createState() => _CatalogScreenState();
 }
 
 String _error(BuildContext context, Object error) {
@@ -37,8 +37,16 @@ String _error(BuildContext context, Object error) {
       'Server not configured in this build.',
     ),
     HttpException(message: '404') => tr(
-      'Набор не найден. Проверьте UID.',
-      'Set not found. Check the UID.',
+      'Этого набора нет на сервере.',
+      'This set is not on the server.',
+    ),
+    HttpException(message: '409') => tr(
+      'Набор с таким UID уже есть на сервере. Изменить его можно в редакторе.',
+      'This UID is already on the server. Use the web editor to make changes.',
+    ),
+    PlatformException(code: 'scheduled_member') => tr(
+      'Обновление затрагивает практики из расписания. Сначала уберите их из занятий.',
+      'This update affects scheduled practices. Remove them from sessions first.',
     ),
     HttpException(message: '429') => tr(
       'Много запросов. Повторите через минуту.',
@@ -56,12 +64,14 @@ String _error(BuildContext context, Object error) {
   };
 }
 
-class _SetControlsState extends State<SetControls> {
+class _CatalogScreenState extends State<CatalogScreen> {
   bool _busy = false;
-  static const server = SetServer();
 
-  void _message(String text) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void _message(String text) {
+    ScaffoldMessenger.of(context)
+      ..removeCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
 
   Future<bool> _confirm(String title, String message, String action) async =>
       await showDialog<bool>(
@@ -84,148 +94,238 @@ class _SetControlsState extends State<SetControls> {
       ) ??
       false;
 
-  Future<void> _act(_Action action, PracticeSet set) async {
-    if (_busy) return;
-    setState(() => _busy = true);
+  VoidCallback? _run(Future<void> Function() action) => _busy
+      ? null
+      : () async {
+          if (_busy) return;
+          setState(() => _busy = true);
+          try {
+            await action();
+          } catch (error) {
+            if (mounted) _message(_error(context, error));
+          } finally {
+            if (mounted) setState(() => _busy = false);
+          }
+        };
+
+  Future<void> _archive(PracticeSet set) async {
     final tr = context.textFor;
-    try {
-      switch (action) {
-        case _Action.archive:
-          final ids = widget.catalog
-              .where((p) => p.setId == set.id)
-              .map((p) => p.id)
-              .toSet();
-          for (final p in widget.catalog) {
-            if (!p.archived &&
-                p.setId == scheduleSetId &&
-                p.steps.any((step) => ids.contains(step.practiceId))) {
-              final name = context.practiceTitle(p);
-              _message(
-                tr(
-                  'Сначала уберите практики этого набора из занятия «$name».',
-                  'Remove this set’s practices from “$name” first.',
-                ),
-              );
-              return;
-            }
-          }
-          if (!await confirmDestructive(
-                context,
-                title: tr('Удалить набор?', 'Delete set?'),
-                message: tr(
-                  '«${set.name}» и его практики исчезнут из каталога. Записи и очки останутся в дневнике. Копии на сервере сохранятся.',
-                  '“${set.name}” and its practices will disappear from the catalog. Entries, points and server copies will be kept.',
-                ),
-                confirm: tr('Удалить', 'Delete'),
-              ) ||
-              !mounted) {
-            return;
-          }
-          await SetFiles.archive(set.id);
-          await widget.onSaved(defaultSetId);
-        case _Action.open:
-          await SetFiles.open(set.url);
-        case _Action.create:
-        case _Action.edit:
-          final edit = action == _Action.edit;
-          final value = await showDialog<PracticeSet>(
-            context: context,
-            builder: (_) => _SetEditor(initial: edit ? set : null),
-          );
-          if (value == null || !mounted) return;
-          final id = await SetFiles.save(
-            jsonEncode(value.metadata),
-            id: edit ? set.id : null,
-          );
-          await widget.onSaved(id);
-        case _Action.export:
-          if (await SetFiles.write(exportSet(set, widget.catalog)) && mounted) {
-            _message(tr('Набор сохранён в файл.', 'Set saved to file.'));
-          }
-        case _Action.import:
-        case _Action.download:
-          String? data;
-          if (action == _Action.import) {
-            data = await SetFiles.read();
-          } else {
-            final code = await Navigator.push<String>(
-              context,
-              MaterialPageRoute(builder: (_) => const _BrowseSets()),
-            );
-            if (code == null || !mounted) return;
-            data = await server.download(code);
-          }
-          if (data == null || !mounted) return;
-          final doc = parseSet(data);
-          final count = (doc['practices'] as List).length;
-          final name = doc['name'];
-          if (!await _confirm(
-                tr('Добавить набор?', 'Add set?'),
-                tr(
-                  '«$name» · Практик: $count. Создастся отдельная копия.',
-                  '“$name” · Practices: $count. A separate copy will be created.',
-                ),
-                tr('Добавить', 'Add'),
-              ) ||
-              !mounted) {
-            return;
-          }
-          final id = await SetFiles.save(jsonEncode(doc));
-          await widget.onSaved(id);
-        case _Action.upload:
-          final data = exportSet(set, widget.catalog);
-          if (!await _confirm(
-                tr('Сохранить на сервер?', 'Save to server?'),
-                tr(
-                  '«${set.name}» будет доступен по UID. Администратор с этим UID сможет изменить и опубликовать набор. Дневник и личные настройки останутся на устройстве.',
-                  '“${set.name}” will be accessible by UID. An administrator with this UID may edit and publish it. Your diary and personal settings stay on this device.',
-                ),
-                tr('Сохранить', 'Save'),
-              ) ||
-              !mounted) {
-            return;
-          }
-          final uid = await server.upload(data);
-          if (!mounted) return;
-          await showDialog<void>(
-            context: context,
-            builder: (ctx) => AlertDialog(
-              scrollable: true,
-              title: Text(tr('UID частного набора', 'Private set UID')),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    tr(
-                      'Сохраните код и передайте тем, кому хотите дать копию.',
-                      'Keep this code and send it to anyone who needs a copy.',
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  SelectableText(uid),
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () async {
-                    await Clipboard.setData(ClipboardData(text: uid));
-                    if (ctx.mounted) Navigator.pop(ctx);
-                  },
-                  child: Text(tr('Копировать UID', 'Copy UID')),
-                ),
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: Text(tr('Закрыть', 'Close')),
-                ),
-              ],
-            ),
-          );
+    final ids = widget.catalog
+        .where((p) => p.setId == set.id)
+        .map((p) => p.id)
+        .toSet();
+    for (final p in widget.catalog) {
+      if (!p.archived &&
+          p.setId == scheduleSetId &&
+          p.steps.any((step) => ids.contains(step.practiceId))) {
+        final name = context.practiceTitle(p);
+        _message(
+          tr(
+            'Сначала уберите практики этого набора из занятия «$name».',
+            'Remove this set’s practices from “$name” first.',
+          ),
+        );
+        return;
       }
-    } catch (error) {
-      if (mounted) _message(_error(context, error));
-    } finally {
-      if (mounted) setState(() => _busy = false);
     }
+    if (!await confirmDestructive(
+          context,
+          title: tr('Удалить набор?', 'Delete set?'),
+          message: tr(
+            '«${set.name}» и его практики исчезнут из списка наборов. Записи и очки останутся в дневнике. Копии на сервере сохранятся.',
+            '“${set.name}” and its practices will be removed from the list. Entries, points and server copies will be kept.',
+          ),
+          confirm: tr('Удалить', 'Delete'),
+        ) ||
+        !mounted) {
+      return;
+    }
+    await SetFiles.archive(set.id);
+    await widget.onSaved();
+  }
+
+  Future<void> _edit([PracticeSet? set]) async {
+    final value = await showDialog<PracticeSet>(
+      context: context,
+      builder: (_) => _SetEditor(initial: set),
+    );
+    if (value == null || !mounted) return;
+    await SetFiles.save(jsonEncode(value.metadata), id: set?.id);
+    await widget.onSaved();
+  }
+
+  Future<void> _download() async {
+    final uid = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (_) => _BrowseSets(widget.server)),
+    );
+    if (uid == null || !mounted) return;
+    await _import(await widget.server.download(uid), uid: uid);
+  }
+
+  Future<void> _import(
+    String? data, {
+    String? uid,
+    PracticeSet? replace,
+  }) async {
+    if (data == null || !mounted) return;
+    final tr = context.textFor;
+    final doc = parseSet(data);
+    final count = (doc['practices'] as List).length;
+    final name = doc['name'];
+    if (replace == null) {
+      if (!await _confirm(
+            tr('Добавить набор?', 'Add set?'),
+            tr(
+              '«$name» · Практик: $count. Создастся отдельная копия.',
+              '“$name” · Practices: $count. A separate copy will be created.',
+            ),
+            tr('Добавить', 'Add'),
+          ) ||
+          !mounted) {
+        return;
+      }
+      await SetFiles.save(jsonEncode(doc), uid: uid);
+    } else {
+      if (!await _confirm(
+            tr('Обновить набор?', 'Update set?'),
+            tr(
+              '«${replace.name}» будет заменён набором «$name» с сервера. Практик в нём: $count. Локальные изменения набора будут потеряны. Записи дневника сохранятся.',
+              '“$name” from the server will replace “${replace.name}”. Practices: $count. Local changes to the set will be lost. Diary entries will be kept.',
+            ),
+            tr('Обновить', 'Update'),
+          ) ||
+          !mounted) {
+        return;
+      }
+      await SetFiles.save(
+        jsonEncode(doc),
+        id: replace.id,
+        uid: replace.uid,
+        current: widget.catalog.where((p) => p.setId == replace.id),
+      );
+    }
+    await widget.onSaved();
+    if (mounted && replace != null) {
+      _message(tr('Набор обновлён.', 'Set updated.'));
+    }
+  }
+
+  Future<void> _upload(PracticeSet set) async {
+    final tr = context.textFor;
+    final data = exportSet(set, widget.catalog, forServer: true);
+    if (!await _confirm(
+          tr('Сохранить на сервер?', 'Save to server?'),
+          tr(
+            '«${set.name}» будет доступен по UID. Администратор с этим UID сможет изменить и опубликовать набор. Дневник и личные настройки останутся на устройстве.',
+            '“${set.name}” will be accessible by UID. An administrator with this UID may edit and publish it. Your diary and personal settings stay on this device.',
+          ),
+          tr('Сохранить', 'Save'),
+        ) ||
+        !mounted) {
+      return;
+    }
+    await widget.server.upload(set.uid, data);
+    if (mounted) {
+      _message(tr('Набор сохранён на сервере.', 'Set saved to server.'));
+    }
+  }
+
+  Widget _card(PracticeSet set, int count) {
+    final tr = context.textFor;
+    final theme = Theme.of(context);
+    return Sheet(
+      padding: const EdgeInsets.symmetric(
+        horizontal: Space.s,
+        vertical: Space.xs,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: Space.s),
+            title: Text(set.name, maxLines: 2, overflow: TextOverflow.ellipsis),
+            subtitle: Text(tr('Практик: $count', 'Practices: $count')),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: _busy
+                ? null
+                : () async {
+                    await Navigator.push<void>(
+                      context,
+                      MaterialPageRoute(builder: (_) => widget.detail(set)),
+                    );
+                    if (mounted) setState(() {});
+                  },
+          ),
+          Row(
+            children: [
+              const SizedBox(width: Space.s),
+              Expanded(
+                child: Text(
+                  'UID  ${set.uid}',
+                  style: theme.textTheme.bodySmall,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              IconButton(
+                tooltip: tr('Копировать UID', 'Copy UID'),
+                icon: const Icon(Icons.copy_rounded),
+                onPressed: _run(() async {
+                  await Clipboard.setData(ClipboardData(text: set.uid));
+                  if (mounted) _message(tr('UID скопирован.', 'UID copied.'));
+                }),
+              ),
+            ],
+          ),
+          const Divider(height: 1),
+          Wrap(
+            alignment: WrapAlignment.spaceEvenly,
+            children: [
+              IconButton(
+                tooltip: tr('Изменить набор', 'Edit set'),
+                icon: const Icon(Icons.edit_outlined),
+                onPressed: _run(() => _edit(set)),
+              ),
+              IconButton(
+                tooltip: tr('Сохранить в файл', 'Save to file'),
+                icon: const Icon(Icons.save_alt_rounded),
+                onPressed: _run(() async {
+                  if (await SetFiles.write(exportSet(set, widget.catalog)) &&
+                      mounted) {
+                    _message(
+                      tr('Набор сохранён в файл.', 'Set saved to file.'),
+                    );
+                  }
+                }),
+              ),
+              IconButton(
+                tooltip: tr('Сохранить на сервер', 'Save to server'),
+                icon: const Icon(Icons.cloud_upload_outlined),
+                onPressed: _run(() => _upload(set)),
+              ),
+              IconButton(
+                tooltip: tr('Обновить с сервера', 'Update from server'),
+                icon: const Icon(Icons.sync_rounded),
+                onPressed: _run(
+                  () async => _import(
+                    await widget.server.download(set.uid),
+                    replace: set,
+                  ),
+                ),
+              ),
+              if (set.id != defaultSetId)
+                IconButton(
+                  tooltip: tr('Удалить набор', 'Delete set'),
+                  icon: const Icon(Icons.delete_outline_rounded),
+                  color: theme.colorScheme.error,
+                  onPressed: _run(() => _archive(set)),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -235,96 +335,55 @@ class _SetControlsState extends State<SetControls> {
       defaultSetId: PracticeSet(
         defaultSetId,
         tr('Мои практики', 'My practices'),
+        uid: widget.defaultUid,
       ),
       ...widget.sets,
-    };
-    final set = sets[widget.selected] ?? sets[defaultSetId]!;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: DropdownButton<String>(
-                value: set.id,
-                isExpanded: true,
-                items: [
-                  for (final s in sets.values)
-                    DropdownMenuItem(
-                      value: s.id,
-                      child: Text(
-                        s.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                ],
-                onChanged: _busy ? null : (id) => widget.onSelect(id!),
-              ),
-            ),
-            if (_busy && ModalRoute.isCurrentOf(context) == true)
-              const Padding(
-                padding: EdgeInsets.all(8),
-                child: SizedBox.square(
-                  dimension: 24,
-                  child: CircularProgressIndicator(),
+    }.values.toList();
+    final counts = <String, int>{};
+    for (final p in widget.catalog) {
+      if (!p.archived) counts.update(p.setId, (n) => n + 1, ifAbsent: () => 1);
+    }
+    return Scaffold(
+      appBar: AppBar(
+        title: OneLine(Text(tr('Наборы практик', 'Practice sets'))),
+      ),
+      body: SafeArea(
+        child: ListView.separated(
+          padding: Space.page,
+          itemCount: sets.length + 1,
+          separatorBuilder: (_, _) => const SizedBox(height: Space.m),
+          itemBuilder: (_, index) {
+            if (index > 0) {
+              final set = sets[index - 1];
+              return _card(set, counts[set.id] ?? 0);
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                FilledButton.icon(
+                  onPressed: _run(_edit),
+                  icon: const Icon(Icons.add_rounded),
+                  label: Text(tr('Создать набор', 'Create set')),
                 ),
-              )
-            else
-              PopupMenuButton<_Action>(
-                tooltip: tr('Управление наборами', 'Manage sets'),
-                enabled: !_busy,
-                onSelected: (action) => _act(action, set),
-                itemBuilder: (_) => [
-                  PopupMenuItem(
-                    value: _Action.create,
-                    child: Text(tr('Создать набор', 'Create set')),
+                TextButton.icon(
+                  onPressed: _run(() async => _import(await SetFiles.read())),
+                  icon: const Icon(Icons.folder_open_rounded),
+                  label: Text(tr('Загрузить из файла', 'Load from file')),
+                ),
+                TextButton.icon(
+                  onPressed: _run(_download),
+                  icon: const Icon(Icons.cloud_download_outlined),
+                  label: Text(
+                    tr('Публичные наборы и UID', 'Public sets and UID'),
                   ),
-                  PopupMenuItem(
-                    value: _Action.edit,
-                    child: Text(tr('Изменить набор', 'Edit set')),
-                  ),
-                  if (set.id != defaultSetId)
-                    PopupMenuItem(
-                      value: _Action.archive,
-                      child: Text(tr('Удалить набор', 'Delete set')),
-                    ),
-                  const PopupMenuDivider(),
-                  PopupMenuItem(
-                    value: _Action.export,
-                    child: Text(tr('Сохранить в файл', 'Save to file')),
-                  ),
-                  PopupMenuItem(
-                    value: _Action.import,
-                    child: Text(tr('Загрузить из файла', 'Load from file')),
-                  ),
-                  PopupMenuItem(
-                    value: _Action.upload,
-                    child: Text(tr('Сохранить на сервер', 'Save to server')),
-                  ),
-                  PopupMenuItem(
-                    value: _Action.download,
-                    child: Text(
-                      tr('Публичные наборы и UID', 'Public sets and UID'),
-                    ),
-                  ),
-                ],
-              ),
-          ],
+                ),
+                if (_busy && ModalRoute.isCurrentOf(context) == true)
+                  const LinearProgressIndicator(),
+              ],
+            );
+          },
         ),
-        if (set.description.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Text(set.description),
-          ),
-        if (set.url.isNotEmpty)
-          TextButton.icon(
-            onPressed: _busy ? null : () => _act(_Action.open, set),
-            icon: const Icon(Icons.open_in_new, size: 18),
-            label: Text(set.url, maxLines: 2, overflow: TextOverflow.ellipsis),
-          ),
-        const SizedBox(height: 8),
-      ],
+      ),
     );
   }
 }
@@ -411,7 +470,8 @@ class _SetEditorState extends State<_SetEditor> {
 }
 
 class _BrowseSets extends StatefulWidget {
-  const _BrowseSets();
+  const _BrowseSets(this.server);
+  final SetServer server;
   @override
   State<_BrowseSets> createState() => _BrowseSetsState();
 }
@@ -433,7 +493,7 @@ class _BrowseSetsState extends State<_BrowseSets> {
       error = null;
     });
     try {
-      final page = await const SetServer().published(items.length);
+      final page = await widget.server.published(items.length);
       items.addAll(page);
       more = page.length == 50;
     } catch (e) {

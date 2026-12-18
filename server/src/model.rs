@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use url::Url;
 
 pub struct PracticeSet {
-    version: u8,
     pub name: String,
     pub description: String,
     pub url: String,
@@ -28,6 +27,7 @@ struct Practice {
 struct Step {
     practice_id: String,
     seconds: i32,
+    tick_seconds: Option<i32>,
 }
 
 fn title(s: &str) -> bool {
@@ -36,8 +36,7 @@ fn title(s: &str) -> bool {
 
 impl PracticeSet {
     pub fn valid(&self) -> bool {
-        if self.version != 1
-            || !title(&self.name)
+        if !title(&self.name)
             || self.description.encode_utf16().count() > 4000
             || self.practices.len() > 500
             || self.url.encode_utf16().count() > 2048
@@ -83,7 +82,10 @@ impl PracticeSet {
             }
         }
         self.practices.iter().flat_map(|p| &p.steps).all(|s| {
-            s.seconds >= 60 && s.seconds % 60 == 0 && members.get(&s.practice_id) == Some(&true)
+            s.tick_seconds.is_none_or(|t| t >= 0)
+                && s.seconds >= 60
+                && s.seconds % 60 == 0
+                && members.get(&s.practice_id) == Some(&true)
         })
     }
 }
@@ -102,6 +104,14 @@ const PRACTICE: &[&str] = &[
     "unitLabel",
 ];
 const STEP: &[&str] = &["parentId", "practiceId", "seconds"];
+const TIMED_STEP: &[&str] = &["parentId", "practiceId", "seconds", "tickSeconds"];
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum StepRow {
+    Legacy(String, String, i32),
+    Ticks(String, String, i32, Option<i32>),
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -109,7 +119,7 @@ pub struct WireSet {
     version: u8,
     set: Table<(String, String, String)>,
     practices: Table<PracticeRow>,
-    steps: Table<(String, String, i32)>,
+    steps: Table<StepRow>,
 }
 type PracticeRow = (
     String,
@@ -131,10 +141,14 @@ struct Table<T> {
 
 impl WireSet {
     pub fn decode(self) -> Option<PracticeSet> {
-        if self.version != 1
-            || self.set.fields != META
+        let fields = match self.version {
+            1 => STEP,
+            2 => TIMED_STEP,
+            _ => return None,
+        };
+        if self.set.fields != META
             || self.practices.fields != PRACTICE
-            || self.steps.fields != STEP
+            || self.steps.fields != fields
             || self.set.rows.len() != 1
             || self.practices.rows.len() > 500
         {
@@ -169,14 +183,19 @@ impl WireSet {
                 steps: vec![],
             });
         }
-        for (parent, practice_id, seconds) in self.steps.rows {
+        for row in self.steps.rows {
+            let (parent, practice_id, seconds, tick_seconds) = match (self.version, row) {
+                (1, StepRow::Legacy(p, id, duration)) => (p, id, duration, None),
+                (2, StepRow::Ticks(p, id, duration, ticks)) => (p, id, duration, ticks),
+                _ => return None,
+            };
             practices[*index.get(&parent)?].steps.push(Step {
                 practice_id,
                 seconds,
+                tick_seconds,
             });
         }
         let doc = PracticeSet {
-            version: 1,
             name,
             description,
             url,
@@ -209,16 +228,22 @@ impl PracticeSet {
         let mut step = tx.prepare(
             "INSERT INTO steps(set_id,parent_id,position,practice_id,seconds) VALUES(?,?,?,?,?)",
         )?;
+        let mut ticks = tx.prepare(
+            "INSERT INTO step_ticks(set_id,parent_id,position,tick_seconds) VALUES(?,?,?,?)",
+        )?;
         for p in &self.practices {
             for (i, s) in p.steps.iter().enumerate() {
                 step.execute(params![id, p.id, i, s.practice_id, s.seconds])?;
+                if let Some(interval) = s.tick_seconds {
+                    ticks.execute(params![id, p.id, i, interval])?;
+                }
             }
         }
         Ok(())
     }
 }
 
-pub fn document(db: &Connection, id: i64) -> rusqlite::Result<Value> {
+pub fn document(db: &Connection, id: i64, include_ticks: bool) -> rusqlite::Result<Value> {
     let meta = db.query_row(
         "SELECT name,description,url FROM sets WHERE id=?",
         [id],
@@ -250,7 +275,8 @@ pub fn document(db: &Connection, id: i64) -> rusqlite::Result<Value> {
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut steps = db.prepare(
-        "SELECT s.parent_id,s.practice_id,s.seconds FROM steps s
+        "SELECT s.parent_id,s.practice_id,s.seconds,t.tick_seconds FROM steps s
+        LEFT JOIN step_ticks t USING (set_id,parent_id,position)
         JOIN practices p ON p.set_id=s.set_id AND p.id=s.parent_id
         WHERE s.set_id=? ORDER BY p.position,s.position",
     )?;
@@ -260,9 +286,24 @@ pub fn document(db: &Connection, id: i64) -> rusqlite::Result<Value> {
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, i32>(2)?,
+                r.get::<_, Option<i32>>(3)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(json!({"version":1,"set":{"fields":META,"rows":[meta]},
-        "practices":{"fields":PRACTICE,"rows":rows},"steps":{"fields":STEP,"rows":members}}))
+    let timed = include_ticks && members.iter().any(|row| row.3.is_some());
+    let fields = if timed { TIMED_STEP } else { STEP };
+    let members: Vec<_> = members
+        .into_iter()
+        .map(|(parent, practice, seconds, ticks)| {
+            if timed {
+                json!([parent, practice, seconds, ticks])
+            } else {
+                json!([parent, practice, seconds])
+            }
+        })
+        .collect();
+    Ok(
+        json!({"version":if timed {2} else {1},"set":{"fields":META,"rows":[meta]},
+        "practices":{"fields":PRACTICE,"rows":rows},"steps":{"fields":fields,"rows":members}}),
+    )
 }

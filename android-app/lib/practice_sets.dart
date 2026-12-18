@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 
@@ -34,6 +35,7 @@ const _practice = [
   'unitLabel',
 ];
 const _step = ['parentId', 'practiceId', 'seconds'];
+const _timedStep = [..._step, 'tickSeconds'];
 
 List<Map<String, dynamic>> _rows(Map table, List<String> fields) {
   if (table.length != 2 || !listEquals(table['fields'] as List?, fields)) {
@@ -47,12 +49,25 @@ List<Map<String, dynamic>> _rows(Map table, List<String> fields) {
   }).toList();
 }
 
+// Stable within this set, even after reordering or renaming a local practice.
+String _remoteId(String uid, Practice practice) =>
+    practice.remoteId ??
+    sha256.convert(utf8.encode('$uid:${practice.id}')).toString();
+
 // Never export local IDs, entries, alarms, audio, active flags or formula overrides.
-String exportSet(PracticeSet set, Iterable<Practice> catalog) {
+String exportSet(
+  PracticeSet set,
+  Iterable<Practice> catalog, {
+  bool forServer = false,
+}) {
   final items = catalog.where((p) => p.setId == set.id && !p.archived).toList();
-  final ids = {for (final (i, p) in items.indexed) p.id: 'p$i'};
+  final ids = {
+    for (final (i, p) in items.indexed)
+      p.id: forServer ? _remoteId(set.uid, p) : 'p$i',
+  };
+  final hasTicks = items.any((p) => p.steps.any((s) => s.tickSeconds != null));
   final data = jsonEncode({
-    'version': 1,
+    'version': hasTicks ? 2 : 1,
     'set': {
       'fields': _meta,
       'rows': [
@@ -77,11 +92,16 @@ String exportSet(PracticeSet set, Iterable<Practice> catalog) {
       ],
     },
     'steps': {
-      'fields': _step,
+      'fields': hasTicks ? _timedStep : _step,
       'rows': [
         for (final p in items)
           for (final step in p.steps)
-            [ids[p.id], ids[step.practiceId], step.seconds],
+            [
+              ids[p.id],
+              ids[step.practiceId],
+              step.seconds,
+              if (hasTicks) step.tickSeconds,
+            ],
       ],
     },
   });
@@ -99,7 +119,8 @@ Map<String, dynamic> parseSet(String data) {
   try {
     check(utf8.encode(data).length <= maxSetBytes);
     final wire = jsonDecode(data) as Map;
-    check(wire.length == 4 && wire['version'] is int && wire['version'] == 1);
+    final version = wire['version'];
+    check(wire.length == 4 && version is int && (version == 1 || version == 2));
     final meta = _rows(wire['set'] as Map, _meta);
     check(meta.length == 1);
     final doc = meta.single;
@@ -113,7 +134,10 @@ Map<String, dynamic> parseSet(String data) {
     check(items.length <= 500);
     final byId = {for (final p in items) p['id'] as String: p};
     check(byId.length == items.length);
-    for (final step in _rows(wire['steps'] as Map, _step)) {
+    for (final step in _rows(
+      wire['steps'] as Map,
+      version == 2 ? _timedStep : _step,
+    )) {
       final parent = byId[step.remove('parentId')];
       check(parent != null);
       (parent!['steps'] ??= <Map>[]).add(step);
@@ -146,6 +170,8 @@ Map<String, dynamic> parseSet(String data) {
               step.seconds <= 2147483647 &&
               step.seconds % 60 == 0,
         );
+        final ticks = step.tickSeconds;
+        check(ticks == null || ticks >= 0 && ticks <= 0x7fffffff);
         references.add(step.practiceId);
       }
     }
@@ -181,8 +207,20 @@ class SetFiles {
     return true;
   }
 
-  static Future<String> save(String document, {String? id}) async => (await _db
-      .invokeMethod<String>('saveSet', {'id': id, 'document': document}))!;
+  static Future<String> save(
+    String document, {
+    String? id,
+    String? uid,
+    Iterable<Practice>? current,
+  }) async => (await _db.invokeMethod<String>('saveSet', {
+    'id': id,
+    'document': document,
+    'uid': ?uid,
+    if (current != null)
+      'current': [
+        for (final p in current) {...p.toMap(), 'remoteId': _remoteId(uid!, p)},
+      ],
+  }))!;
 
   static Future<void> archive(String id) =>
       _db.invokeMethod<void>('archiveSet', {'id': id});
@@ -239,10 +277,14 @@ class SetServer {
     }
   }
 
-  Future<String> upload(String data) async =>
-      jsonDecode(await _request('sets', data))['uid'] as String;
+  Future<void> upload(String uid, String data) async {
+    final body = jsonEncode({'uid': uid, 'document': jsonDecode(data)});
+    final response = jsonDecode(await _request('sets', body));
+    if (response['uid'] != uid) throw const FormatException('Unexpected UID');
+  }
+
   Future<String> download(String uid) =>
-      _request('download', jsonEncode({'uid': uid}));
+      _request('download', jsonEncode({'uid': uid, 'maxVersion': 2}));
   Future<List<Map>> published(int offset) async => _rows(
     jsonDecode(await _request('sets?offset=$offset')) as Map,
     const ['uid', 'name', 'description', 'count'],

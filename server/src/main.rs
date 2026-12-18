@@ -299,6 +299,8 @@ use axum::Extension;
 #[derive(Deserialize)]
 struct Code {
     uid: String,
+    #[serde(default, rename = "maxVersion")]
+    max_version: u8,
 }
 #[derive(Deserialize)]
 struct Page {
@@ -306,11 +308,22 @@ struct Page {
     offset: u32,
 }
 
-fn insert(app: App, admin: Option<i64>, document: WireSet) -> Reply {
+fn insert(app: App, admin: Option<i64>, document: WireSet, uid: Option<String>) -> Reply {
     let data = document.decode().ok_or(Status::UNPROCESSABLE_ENTITY)?;
     let mut db = app.db.lock().map_err(internal)?;
     let tx = db.transaction().map_err(internal)?;
-    let uid = token();
+    let uid = uid.unwrap_or_else(token);
+    // A public download code must never be usable to shadow another set.
+    if tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sets WHERE uid=?1 OR public_uid=?1 OR admin_uid=?1)",
+            [&uid],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(internal)?
+    {
+        return Err(Status::CONFLICT);
+    }
     tx.execute(
         "INSERT INTO sets(uid,admin_uid,public_uid,mobile,name,description,url) VALUES(?,?,?,?,?,?,?)",
         params![uid,token(),token(),admin.is_none(),data.name,data.description,data.url],
@@ -330,12 +343,27 @@ fn insert(app: App, admin: Option<i64>, document: WireSet) -> Reply {
         json!({"uid":uid})
     }))
 }
-async fn upload(State(app): State<App>, Json(data): Json<WireSet>) -> Reply {
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Upload {
+    WithUid { uid: String, document: WireSet },
+    Legacy(WireSet),
+}
+
+async fn upload(State(app): State<App>, Json(data): Json<Upload>) -> Reply {
     app.uploads.lock().map_err(internal)?.take()?;
-    insert(app, None, data)
+    match data {
+        Upload::Legacy(document) => insert(app, None, document, None),
+        Upload::WithUid { uid, document } => {
+            if uid.len() != 48 || !uid.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
+                return Err(Status::UNPROCESSABLE_ENTITY);
+            }
+            insert(app, None, document, Some(uid))
+        }
+    }
 }
 fn check_size(db: &Connection, id: i64) -> Result<(), Status> {
-    if serde_json::to_vec(&document(db, id).map_err(internal)?)
+    if serde_json::to_vec(&document(db, id, true).map_err(internal)?)
         .map_err(internal)?
         .len()
         > LIMIT
@@ -355,7 +383,9 @@ async fn download(State(app): State<App>, Json(code): Json<Code>) -> Reply {
         .optional()
         .map_err(internal)?
         .ok_or(Status::NOT_FOUND)?;
-    Ok(Json(document(&db, id).map_err(internal)?))
+    Ok(Json(
+        document(&db, id, code.max_version >= 2).map_err(internal)?,
+    ))
 }
 async fn public(State(app): State<App>, Query(page): Query<Page>) -> Reply {
     let db = app.db.lock().map_err(internal)?;
@@ -387,7 +417,7 @@ async fn create(
     Extension(admin): Extension<i64>,
     Json(data): Json<WireSet>,
 ) -> Reply {
-    insert(app, Some(admin), data)
+    insert(app, Some(admin), data, None)
 }
 async fn claim(
     State(app): State<App>,
@@ -446,7 +476,7 @@ async fn detail(
         [admin,id],|r|Ok(json!({"id":id,"uid":r.get::<_,String>(0)?,"adminUid":r.get::<_,String>(1)?,
             "mobile":r.get::<_,bool>(2)?,"public":r.get::<_,bool>(3)?,"revision":r.get::<_,i64>(4)?})))
         .optional().map_err(internal)?.ok_or(Status::NOT_FOUND)?;
-    value["document"] = document(&db, id).map_err(internal)?;
+    value["document"] = document(&db, id, true).map_err(internal)?;
     Ok(Json(value))
 }
 #[derive(Deserialize)]

@@ -127,8 +127,12 @@ void main() {
     expect(find.text('Sadhana'), findsNothing);
     expect(find.byType(NavigationDestination), findsNWidgets(4));
     await tap(find.text('More'));
+    expect(
+      tester.getCenter(find.text('Practice sets')).dy,
+      lessThan(tester.getCenter(find.text('History')).dy),
+    );
     for (final label in [
-      'Practice catalog',
+      'Practice sets',
       'History',
       'Sounds',
       'Language',
@@ -138,16 +142,25 @@ void main() {
     }
     await tap(find.text('Today'));
     await tap(find.text('Choose practices'));
+    await tap(find.text('My practices'));
     await tap(find.widgetWithText(SwitchListTile, 'Guru Sakash'));
     expect(active, ['guru_sakash']);
+    await tap(find.byType(BackButton));
     await tap(find.byType(BackButton));
     await tap(find.byTooltip('Practice entries'));
     expect(find.text('No entries yet'), findsOneWidget);
     await tap(find.byType(BackButton));
     await tap(find.byTooltip('Log practice'));
+    await tap(find.text('Start time'));
+    Navigator.pop(
+      tester.element(find.byType(TimePickerDialog)),
+      const TimeOfDay(hour: 6, minute: 17),
+    );
+    await tester.pumpAndSettle();
     await tap(find.bySemanticsLabel(RegExp(r'^Rating 1 of 9')));
     await tap(find.widgetWithText(FilledButton, 'Save'));
     expect(rows.single['rating'], 1);
+    expect(rows.single['start_minute'], 377);
     expect(rows.single['duration_seconds'], isNull);
 
     final saved = rows.single;
@@ -188,6 +201,7 @@ void main() {
     await tap(find.bySemanticsLabel(RegExp(r'^Rating 9 of 9')));
     await tap(find.widgetWithText(FilledButton, 'Save'));
     expect(saved['rating'], 9);
+    expect(saved['start_minute'], 377);
     expect(find.bySemanticsLabel(RegExp('Rating 9 of 9')), findsOneWidget);
 
     await tap(find.byType(BackButton));
@@ -284,7 +298,18 @@ void main() {
         calls.add(call.method);
         switch (call.method) {
           case 'session':
-            return {'practiceId': 'lesson_4', 'elapsed': elapsed};
+            final now = DateTime.now();
+            return {
+              'practiceId': 'lesson_4',
+              'elapsed': elapsed,
+              'startedWall': DateTime(
+                now.year,
+                now.month,
+                now.day,
+                7,
+                45,
+              ).millisecondsSinceEpoch,
+            };
           case 'elapsed':
           case 'finish':
             return elapsed;
@@ -321,7 +346,9 @@ void main() {
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(saved?['duration_seconds'], 7500);
+      expect(saved?['rating'], 5);
       expect(saved?['measured'], true);
+      expect(saved?['start_minute'], 465);
       expect(calls.where((call) => call == 'finish'), hasLength(1));
       await tester.pumpWidget(const SizedBox());
     },
@@ -599,7 +626,7 @@ void main() {
         final databaseCalls = <MethodCall>[];
         var elapsed = 0;
         var allowAlarm = false;
-        int? measured;
+        ({int minutes, DateTime started})? measured;
         messenger.setMockMethodCallHandler(database, (call) async {
           databaseCalls.add(call);
           return null;
@@ -611,6 +638,8 @@ void main() {
               if (!allowAlarm) {
                 throw PlatformException(code: 'alarm_permission');
               }
+              return null;
+            case 'session':
               return null;
             case 'openAlarmSettings':
               allowAlarm = true;
@@ -632,20 +661,21 @@ void main() {
               body: Builder(
                 builder: (context) => TextButton(
                   onPressed: () async {
-                    measured = await Navigator.of(context).push<int>(
-                      MaterialPageRoute(
-                        builder: (_) => TimerScreen(
-                          practice: practicesById[practiceId]!,
-                          store: const DiaryStore(),
-                          settings: TimerSettings(
-                            ticksEnabled: practiceId == 'lesson_4',
-                            intervalSeconds: 5,
-                            wakeMinutes: 12,
+                    measured = await Navigator.of(context)
+                        .push<({int minutes, DateTime started})>(
+                          MaterialPageRoute(
+                            builder: (_) => TimerScreen(
+                              practice: practicesById[practiceId]!,
+                              store: const DiaryStore(),
+                              settings: TimerSettings(
+                                ticksEnabled: practiceId == 'lesson_4',
+                                intervalSeconds: 5,
+                                wakeMinutes: 12,
+                              ),
+                              onSettingsChanged: (_) {},
+                            ),
                           ),
-                          onSettingsChanged: (_) {},
-                        ),
-                      ),
-                    );
+                        );
                   },
                   child: const Text('Open'),
                 ),
@@ -742,7 +772,7 @@ void main() {
           expect(find.text('Discard this session?'), findsOneWidget);
           await tap(find.text('Discard'));
         }
-        expect(measured, useTicks ? 2 : null);
+        expect(measured?.minutes, useTicks ? 2 : null);
         final finish = timerCalls.singleWhere(
           (call) => call.method == 'finish',
         );

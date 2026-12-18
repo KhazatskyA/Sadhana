@@ -18,6 +18,7 @@ Future<bool> editEntry(
   DiaryEntry? existing,
   DateTime? newEntryDay,
   int? measuredMinutes,
+  DateTime? started,
 }) async =>
     await Navigator.of(context).push<bool>(
       MaterialPageRoute(
@@ -27,6 +28,7 @@ Future<bool> editEntry(
           existing: existing,
           newEntryDay: newEntryDay,
           measuredMinutes: measuredMinutes,
+          started: started,
         ),
       ),
     ) ??
@@ -42,6 +44,41 @@ Future<bool> confirmEntryDeletion(BuildContext context) => confirmDestructive(
   confirm: context.textFor('Удалить', 'Delete'),
 );
 
+class StartTimeField extends StatelessWidget {
+  const StartTimeField({
+    required this.time,
+    required this.onChanged,
+    super.key,
+  });
+
+  final TimeOfDay time;
+  final ValueChanged<TimeOfDay>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = context.textFor('Время начала', 'Start time');
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: const Icon(Icons.schedule),
+      title: Text(label),
+      trailing: Text(
+        time.format(context),
+        style: Theme.of(context).textTheme.titleMedium,
+      ),
+      onTap: onChanged == null
+          ? null
+          : () async {
+              final value = await showTimePicker(
+                context: context,
+                initialTime: time,
+                helpText: label,
+              );
+              if (value != null && context.mounted) onChanged?.call(value);
+            },
+    );
+  }
+}
+
 class EntryEditor extends StatefulWidget {
   const EntryEditor({
     required this.store,
@@ -49,6 +86,7 @@ class EntryEditor extends StatefulWidget {
     this.existing,
     this.newEntryDay,
     this.measuredMinutes,
+    this.started,
     super.key,
   });
 
@@ -57,6 +95,7 @@ class EntryEditor extends StatefulWidget {
   final DiaryEntry? existing;
   final DateTime? newEntryDay;
   final int? measuredMinutes;
+  final DateTime? started;
 
   @override
   State<EntryEditor> createState() => _EntryEditorState();
@@ -64,6 +103,9 @@ class EntryEditor extends StatefulWidget {
 
 class _EntryEditorState extends State<EntryEditor> {
   final _form = GlobalKey<FormState>();
+  late final _started = widget.started ?? DateTime.now();
+  late TimeOfDay _startTime =
+      widget.existing?.startTime ?? TimeOfDay.fromDateTime(_started);
   late int _rating = widget.existing?.rating ?? defaultRating;
   late final bool _measured =
       widget.measuredMinutes != null || widget.existing?.measured == true;
@@ -74,7 +116,7 @@ class _EntryEditorState extends State<EntryEditor> {
   late final _comment = TextEditingController(text: widget.existing?.comment);
   late final _entryDay = switch (widget.existing) {
     final entry? => DateTime.parse('${entry.day}T00:00:00Z'),
-    null => widget.newEntryDay,
+    null => widget.newEntryDay ?? calendarDay(_started),
   };
   bool _busy = false;
   Timer? _dateCheck;
@@ -83,15 +125,13 @@ class _EntryEditorState extends State<EntryEditor> {
       widget.existing?.unitLabel ?? widget.practice.unitLabel;
 
   bool get _readOnly {
-    final day = _entryDay;
-    return day != null &&
-        !canEditEntryOn(dayKey(day), calendarDay(DateTime.now()));
+    return !canEditEntryOn(dayKey(_entryDay), calendarDay(DateTime.now()));
   }
 
   @override
   void initState() {
     super.initState();
-    if (_entryDay != null && !_readOnly) {
+    if (!_readOnly) {
       _dateCheck = Timer.periodic(const Duration(seconds: 3), (timer) {
         if (_readOnly) {
           timer.cancel();
@@ -129,7 +169,8 @@ class _EntryEditorState extends State<EntryEditor> {
         practice: widget.practice,
         rating: _rating,
         editing: widget.existing,
-        newEntryDay: widget.newEntryDay,
+        newEntryDay: _entryDay,
+        startTime: _startTime,
         measured: _measured,
         durationMinutes: _minutes,
         distance: _distance,
@@ -203,7 +244,7 @@ class _EntryEditorState extends State<EntryEditor> {
                     Expanded(
                       child: PageHeading(
                         context.practiceTitle(practice),
-                        detail: day == null
+                        detail: day == calendarDay(DateTime.now())
                             ? context.textFor('Сегодня', 'Today')
                             : context.fullDate(day),
                       ),
@@ -231,6 +272,12 @@ class _EntryEditorState extends State<EntryEditor> {
                     ),
                   ),
                 ],
+                StartTimeField(
+                  time: _startTime,
+                  onChanged: readOnly || _busy
+                      ? null
+                      : (time) => setState(() => _startTime = time),
+                ),
                 SectionLabel(context.textFor('Оценка', 'Rating')),
                 if (readOnly)
                   Text('$_rating / 9', style: theme.textTheme.headlineSmall)
@@ -762,11 +809,18 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
     }
     setState(() => _busy = true);
     try {
+      final session = save ? await widget.store.timerSession() : null;
       final elapsed = await widget.store.finishTimer();
+      final wall = session?['startedWall'] as int? ?? 0;
+      final started = wall > 0
+          ? DateTime.fromMillisecondsSinceEpoch(wall)
+          : DateTime.now().subtract(Duration(seconds: elapsed));
       if (!mounted) return;
       _running = false;
       _pulse?.cancel();
-      Navigator.of(context).pop(save ? roundedMinutes(elapsed) : null);
+      Navigator.of(
+        context,
+      ).pop(save ? (minutes: roundedMinutes(elapsed), started: started) : null);
     } on PlatformException {
       if (!mounted) return;
       setState(() => _busy = false);

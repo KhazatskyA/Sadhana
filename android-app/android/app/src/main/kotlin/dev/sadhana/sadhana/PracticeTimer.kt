@@ -35,7 +35,9 @@ internal class PracticeTimer(
             "announced" to state.getBoolean("announced", false),
             "paused" to paused(),
             "startedWall" to state.getLong("startedWall", 0L),
-            "steps" to plan()?.steps?.map { mapOf("seconds" to it.seconds, "open" to it.open) }
+            "steps" to plan()?.steps?.map {
+                mapOf("seconds" to it.seconds, "open" to it.open, "intervalSeconds" to it.interval)
+            }
         )
     }
 

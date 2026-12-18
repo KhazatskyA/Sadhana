@@ -74,6 +74,45 @@ class IntervalTimerServiceTest : InstrumentationTestCase() {
         }
     }
 
+    fun testRepeatedStepChangesCadenceAndCanBeSilent() {
+        val context = instrumentation.targetContext
+        val timer = PracticeTimer(context)
+        assertNull("Stop the practice timer before this test", timer.session())
+        val previous = shell("getprop log.tag.IntervalTimerService").trim()
+        val plan = CompositePlan(false, listOf(
+            CompositePlan.Step("a", "Step", 6, 1),
+            CompositePlan.Step("a", "Step", 4, null),
+            CompositePlan.Step("a", "Step", 10, 2)
+        ))
+        shell("setprop log.tag.IntervalTimerService DEBUG")
+        val start = SystemClock.elapsedRealtime()
+        try {
+            timer.start("custom_plan", start, plan = plan)
+            // Bypass speech to isolate the audio track from the installed voice.
+            timer.markAnnounced(start, 0, false)
+            val intent = IntervalTimerService.intent(context, start, null, false)
+            instrumentation.runOnMainSync { context.startForegroundService(intent) }
+            SystemClock.sleep(4_000)
+            timer.markAnnounced(start, 1, false)
+            SystemClock.sleep(4_000)
+            timer.markAnnounced(start, 2, false)
+            SystemClock.sleep(11_000)
+            val ticks = ticksSince(start).map { it - start }
+            val first = ticks.filter { it < 6_000 }
+            val last = ticks.filter { it >= 10_000 }
+            assertTrue("Expected one-second ticks: $ticks", first.size >= 4 &&
+                first.zipWithNext().all { (a, b) -> b - a in 500..1_500 })
+            assertTrue("Expected a silent step: $ticks", ticks.none { it in 6_500..11_500 })
+            assertTrue("Expected two-second ticks: $ticks", last.size >= 3 &&
+                last.zipWithNext().all { (a, b) -> b - a in 1_500..2_500 })
+        } finally {
+            if (timer.startedAt() == start) timer.clear()
+            context.stopService(Intent(context, IntervalTimerService::class.java))
+            WakeAlarm.cancel(context)
+            shell("setprop log.tag.IntervalTimerService ${previous.ifEmpty { "INFO" }}")
+        }
+    }
+
     fun testWaveKeepsPhaseAcrossChunksAfterRestart() {
         val sample = TimerSoundKind.TICK.defaultSound.tickSamples(instrumentation.targetContext)
         val wave = IntervalTickWave(2, 20, sample)

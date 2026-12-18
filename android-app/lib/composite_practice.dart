@@ -4,25 +4,30 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'craft.dart';
 import 'dial.dart';
 import 'diary.dart';
 import 'diary_editor.dart';
 import 'number_picker.dart';
 import 'rating_picker.dart';
+import 'step_ticks.dart';
 import 'ui.dart';
 
 /// One step of a running session as the clock sees it: [open] steps last
 /// until «Дальше»; a step ended early keeps the seconds it took.
 class SessionStep {
-  const SessionStep(this.seconds, {this.open = false});
+  const SessionStep(this.seconds, {this.open = false, this.intervalSeconds});
 
   final int seconds;
   final bool open;
+  final int? intervalSeconds;
 
   static List<SessionStep> fromSession(Object? items) => [
     for (final item in (items as List? ?? const []).cast<Map>())
-      SessionStep(item['seconds'] as int, open: item['open'] == true),
+      SessionStep(
+        item['seconds'] as int,
+        open: item['open'] == true,
+        intervalSeconds: item['intervalSeconds'] as int?,
+      ),
   ];
 }
 
@@ -104,7 +109,11 @@ class _CompositeScreenState extends State<CompositeScreen>
   late Practice _practice = widget.practice;
   late List<SessionStep> _steps = [
     for (final step in _practice.steps)
-      SessionStep(step.seconds, open: step.seconds == 0),
+      SessionStep(
+        step.seconds,
+        open: step.seconds == 0,
+        intervalSeconds: _interval(step),
+      ),
   ];
   late int _elapsed = widget.initialElapsed ?? 0;
   late bool _running = widget.initialElapsed != null;
@@ -202,16 +211,78 @@ class _CompositeScreenState extends State<CompositeScreen>
     }
   }
 
-  Map<String, Object?> _timerStep(PracticeStep step) {
-    final member = widget.catalog[step.practiceId]!;
-    final settings = widget.settingsFor(member);
-    return {
-      ...step.toMap(),
-      'title': context.practiceTitle(member),
-      'open': step.seconds == 0,
-      if (member.supportsTicks && settings.ticksEnabled)
-        'intervalSeconds': settings.intervalSeconds,
-    };
+  int? _interval(PracticeStep step) {
+    final ticks = step.ticksFor(
+      widget.catalog[step.practiceId]!,
+      widget.settingsFor,
+    );
+    return ticks > 0 ? ticks : null;
+  }
+
+  Map<String, Object?> _timerStep(PracticeStep step) => {
+    'practiceId': step.practiceId,
+    'seconds': step.seconds,
+    'title': context.practiceTitle(widget.catalog[step.practiceId]!),
+    'open': step.seconds == 0,
+    'intervalSeconds': ?_interval(step),
+  };
+
+  Future<void> _saveStep(int index, PracticeStep step) async {
+    final steps = [..._practice.steps]..[index] = step;
+    _practice = await widget.store.savePractice(_practice.withSteps(steps));
+    if (mounted) widget.onPlanChanged?.call(_practice);
+  }
+
+  Future<void> _editTicks(int index) async {
+    final original = _practice.steps[index];
+    final member = widget.catalog[original.practiceId]!;
+    var draft = original;
+    final result = await showModalBottomSheet<PracticeStep>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: Space.page,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                PageHeading('${index + 1}. ${context.practiceTitle(member)}'),
+                StepTicks(
+                  step: draft,
+                  member: member,
+                  settingsFor: widget.settingsFor,
+                  onChanged: (step) => update(() => draft = step),
+                ),
+                const SizedBox(height: Space.m),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, draft),
+                  child: Text(context.textFor('Сохранить', 'Save')),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (!mounted ||
+        _running ||
+        result == null ||
+        result.tickSeconds == original.tickSeconds) {
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await _saveStep(index, result);
+    } catch (error) {
+      if (mounted) showStorageError(context, error);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _start() async {
@@ -274,8 +345,8 @@ class _CompositeScreenState extends State<CompositeScreen>
       await _record(
         elapsed,
         wall > 0
-            ? calendarDay(DateTime.fromMillisecondsSinceEpoch(wall))
-            : null,
+            ? DateTime.fromMillisecondsSinceEpoch(wall)
+            : DateTime.now().subtract(Duration(seconds: elapsed)),
       );
     } on PlatformException {
       if (mounted) {
@@ -303,21 +374,23 @@ class _CompositeScreenState extends State<CompositeScreen>
   Future<void> _record(int? elapsed, DateTime? started) async {
     setState(() => _busy = true);
     final seconds = performedSeconds(_steps, elapsed);
-    final today = calendarDay(DateTime.now());
-    final day =
-        widget.day ?? (started != null && started != today ? started : null);
+    var start = started ?? DateTime.now();
+    final day = widget.day ?? calendarDay(start);
     final rows = <Map<String, Object?>>[];
     final indexes = <int>[];
     for (final (index, step) in _practice.steps.indexed) {
       final taken = seconds[index];
       if (taken == null) continue;
+      final minute = start.hour * 60 + start.minute;
+      start = start.add(Duration(seconds: taken));
       // A step skipped at once is no practice.
       if (elapsed != null && taken < 30) continue;
       final member = widget.catalog[step.practiceId]!;
       indexes.add(index);
       rows.add({
         'practice_id': member.id,
-        if (day != null) 'day': dayKey(day),
+        'day': dayKey(day),
+        'start_minute': minute,
         'duration_seconds': roundedMinutes(taken) * 60,
         'measured': elapsed != null,
         'rating': defaultRating,
@@ -329,7 +402,7 @@ class _CompositeScreenState extends State<CompositeScreen>
         return;
       }
       final run = await widget.store.saveComposite(_practice.id, rows);
-      final key = dayKey(day ?? today);
+      final key = dayKey(day);
       final saved =
           (await widget.store.entries(
               DateTime.parse('${key}T00:00:00Z'),
@@ -403,6 +476,7 @@ class _CompositeScreenState extends State<CompositeScreen>
         practice: item.practice,
         editing: entry,
         rating: result.rating,
+        startTime: result.startTime,
         durationMinutes: result.minutes,
         measured: entry.measured,
         distance: item.practice.metric == PointsSource.kilometers
@@ -415,23 +489,10 @@ class _CompositeScreenState extends State<CompositeScreen>
         comment: result.comment,
       );
       if (result.makePlan && result.minutes != null && result.minutes! > 0) {
-        final steps = [..._practice.steps];
-        steps[item.step] = PracticeStep(
-          steps[item.step].practiceId,
-          result.minutes! * 60,
+        await _saveStep(
+          item.step,
+          _practice.steps[item.step].withSeconds(result.minutes! * 60),
         );
-        final saved = await widget.store.savePractice(
-          Practice(
-            _practice.id,
-            _practice.ru,
-            _practice.en,
-            setId: _practice.setId,
-            timed: true,
-            steps: steps,
-          ),
-        );
-        _practice = saved;
-        widget.onPlanChanged?.call(saved);
       }
       final key = item.entry.day;
       final fresh = (await widget.store.entries(
@@ -541,6 +602,11 @@ class _CompositeScreenState extends State<CompositeScreen>
         for (final (i, step) in _practice.steps.indexed)
           _PlanRow(
             number: i + 1,
+            interval: current == null
+                ? _interval(step)
+                : _steps[i].intervalSeconds,
+            editable: current == null,
+            onEditTicks: _busy ? null : () => _editTicks(i),
             practice: widget.catalog[step.practiceId]!,
             seconds: current != null && i < current
                 ? _steps[i].seconds
@@ -762,6 +828,7 @@ class _CompositeScreenState extends State<CompositeScreen>
                   title: OneLine(Text(context.practiceTitle(item.practice))),
                   subtitle: Text(
                     [
+                      item.entry.startTime.format(context),
                       if (item.entry.durationMinutes case final minutes?)
                         context.minutesText(minutes),
                       if (item.entry.distance case final km?)
@@ -791,6 +858,9 @@ enum _RowState { plan, current, done }
 class _PlanRow extends StatelessWidget {
   const _PlanRow({
     required this.number,
+    required this.interval,
+    required this.editable,
+    required this.onEditTicks,
     required this.practice,
     required this.seconds,
     required this.state,
@@ -798,6 +868,9 @@ class _PlanRow extends StatelessWidget {
   });
 
   final int number;
+  final int? interval;
+  final bool editable;
+  final VoidCallback? onEditTicks;
   final Practice practice;
   final int seconds;
   final _RowState state;
@@ -831,22 +904,51 @@ class _PlanRow extends StatelessWidget {
           ),
           const SizedBox(width: Space.s),
           Expanded(
-            child: Text(
-              context.practiceTitle(practice),
-              style: theme.textTheme.titleMedium?.copyWith(
-                color: color,
-                decoration: state == _RowState.done
-                    ? TextDecoration.lineThrough
-                    : null,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  context.practiceTitle(practice),
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: color,
+                    decoration: state == _RowState.done
+                        ? TextDecoration.lineThrough
+                        : null,
+                  ),
+                ),
+                if (interval != null)
+                  Text(
+                    context.textFor(
+                      'Тики каждые $interval с',
+                      'Ticks every $interval s',
+                    ),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+              ],
             ),
           ),
+          const SizedBox(width: Space.xs),
           Text(
             seconds == 0 && state != _RowState.done
                 ? context.textFor('по готовности', 'until done')
                 : context.minutesText(roundedMinutes(seconds)),
             style: theme.textTheme.bodyMedium?.copyWith(color: color),
           ),
+          if (editable)
+            IconButton(
+              tooltip: context.textFor(
+                'Тики этапа $number',
+                'Step $number ticks',
+              ),
+              onPressed: onEditTicks,
+              icon: Icon(
+                interval == null
+                    ? Icons.volume_off_outlined
+                    : Icons.volume_up_outlined,
+              ),
+            ),
         ],
       ),
     );
@@ -860,6 +962,7 @@ class _StepEdit {
     required this.rating,
     required this.comment,
     required this.makePlan,
+    required this.startTime,
   });
 
   final int? minutes;
@@ -867,6 +970,7 @@ class _StepEdit {
   final int rating;
   final String? comment;
   final bool makePlan;
+  final TimeOfDay startTime;
 }
 
 /// Corrections of one saved step: its time, rating, amount and comment.
@@ -881,6 +985,7 @@ class _StepSheet extends StatefulWidget {
 }
 
 class _StepSheetState extends State<_StepSheet> {
+  late TimeOfDay _startTime = widget.item.entry.startTime;
   late int? _minutes = widget.item.entry.durationMinutes;
   late int? _amount = switch (widget.item.practice.metric) {
     PointsSource.kilometers => widget.item.entry.distance,
@@ -924,6 +1029,10 @@ class _StepSheetState extends State<_StepSheet> {
                     ),
             ),
             const SizedBox(height: Space.m),
+            StartTimeField(
+              time: _startTime,
+              onChanged: (time) => setState(() => _startTime = time),
+            ),
             NumberPickerField(
               label: context.textFor('Длительность', 'Duration'),
               value: _minutes,
@@ -978,6 +1087,7 @@ class _StepSheetState extends State<_StepSheet> {
                 context,
                 _StepEdit(
                   minutes: _minutes,
+                  startTime: _startTime,
                   amount: _amount,
                   rating: _rating,
                   comment: _comment.text.trim().isEmpty

@@ -46,6 +46,8 @@ class PracticeTimerTest : InstrumentationTestCase() {
         elapsedRealtime += 65_000
         val restored = timer().plan()!!
         assertEquals(plan.steps, restored.steps)
+        val steps = timer().session()!!["steps"] as List<*>
+        assertEquals(listOf(null, 30L), steps.map { (it as Map<*, *>)["intervalSeconds"] })
         assertTrue(restored.russian)
         assertEquals(1, restored.position(timer().elapsed()).index)
         timer().markAnnounced(start - 1, 2, true)
@@ -56,6 +58,14 @@ class PracticeTimerTest : InstrumentationTestCase() {
         assertEquals(true, timer().session()!!["announced"])
         timer().clear()
         assertNull(timer().plan())
+    }
+
+    // JSON serialization uses the Android implementation of org.json.
+    fun testSkippedOpenStepSurvivesSerialization() {
+        val first = CompositePlan.Step("a", "Киртан", 60, null)
+        val open = CompositePlan.Step("c", "Свадхьяя", 0, null, open = true)
+        val skipped = CompositePlan(true, listOf(first, open, first)).skip(100)
+        assertEquals(skipped.steps, CompositePlan.decode(skipped.encode()).steps)
     }
 
     fun testRebootDiscardsTimestampEvenIfNewUptimeIsGreater() {

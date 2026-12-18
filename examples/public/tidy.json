@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "set": {
+    "fields": ["name", "description", "url"],
+    "rows": [
+      ["Порядок дома за 10 минут", "Выберите одно место, например рабочий стол или прихожую. Приготовьте пакет для мусора и корзину для вещей из других комнат. Закончите по сигналу.", ""]
+    ]
+  },
+  "practices": {
+    "fields": ["id", "ru", "en", "timed", "supportsTicks", "ticksByDefault", "source", "coefficient", "unitLabel"],
+    "rows": [
+      ["trash", "Собрать мусор", "Collect rubbish", true, false, false, "minutes", 0.1, null],
+      ["basket", "Сложить лишние вещи в корзину", "Gather misplaced items in a basket", true, false, false, "minutes", 0.1, null],
+      ["surface", "Протереть свободные поверхности", "Wipe clear surfaces", true, false, false, "minutes", 0.1, null],
+      ["arrange", "Расставить нужные вещи по местам", "Put everyday items in place", true, false, false, "minutes", 0.1, null],
+      ["return", "Разнести вещи из корзины по комнатам", "Return items to their rooms", true, false, false, "minutes", 0.1, null],
+      ["session", "Быстрая уборка одного места", "Tidy one area", true, false, false, "completion", 0, null]
+    ]
+  },
+  "steps": {
+    "fields": ["parentId", "practiceId", "seconds"],
+    "rows": [
+      ["session", "trash", 60],
+      ["session", "basket", 120],
+      ["session", "surface", 120],
+      ["session", "arrange", 120],
+      ["session", "return", 180]
+    ]
+  }
+}

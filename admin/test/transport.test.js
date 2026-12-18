@@ -24,3 +24,13 @@ test('only set fields leave the editor', () => {
   doc.practices[0].extra = 'internal'
   assert.deepEqual(pack(doc), example)
 })
+
+test('step tick settings stay with each occurrence through editing', () => {
+  const doc = unpack(example)
+  doc.practices[2].steps[1].tickSeconds = 0
+  doc.practices[2].steps[2].tickSeconds = 7
+  const wire = pack(doc)
+  assert.equal(wire.version, 2)
+  assert.deepEqual(wire.steps.rows.map((row) => row[3]), [null, 0, 7])
+  assert.deepEqual(pack(unpack(wire)), wire)
+})

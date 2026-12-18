@@ -118,7 +118,11 @@ class MainActivity : FlutterActivity() {
                                 PracticeAlarmScheduler.refresh(this, database)
                             }
                             "saveSet" -> database.saveSet(call.argument<String>("id"),
-                                requireNotNull(call.argument<String>("document")))
+                                requireNotNull(call.argument<String>("document")),
+                                call.argument<String>("uid"), call.argument<List<Map<String, Any?>>>("current")
+                            ).also {
+                                if (call.hasArgument("current")) PracticeAlarmScheduler.refresh(this, database)
+                            }
                             "savePractice" -> database.savePractice(call).also {
                                 PracticeAlarmScheduler.refresh(this, database)
                             }
@@ -198,6 +202,8 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     result.success(if (value == Unit) null else value)
+                } catch (_: ScheduledMemberException) {
+                    result.error("scheduled_member", null, null)
                 } catch (_: PastDayException) {
                     result.error("past_day", null, null)
                 } catch (exception: Exception) {

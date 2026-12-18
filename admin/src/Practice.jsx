@@ -104,7 +104,11 @@ export function PracticeEditor({ original, items, apply, close }) {
       unitLabel:
         !composite && p.source === 'quantity' ? p.unitLabel.trim() : null,
       steps: composite
-        ? p.steps.map((s) => ({ ...s, seconds: Number(s.seconds) }))
+        ? p.steps.map((s) => ({
+            ...s,
+            seconds: Number(s.seconds),
+            tickSeconds: s.tickSeconds == null ? null : Number(s.tickSeconds),
+          }))
         : [],
     })
   }
@@ -160,46 +164,79 @@ export function PracticeEditor({ original, items, apply, close }) {
                   p.steps.map((v, j) => (j === i ? { ...v, ...fields } : v)),
                 )
               return (
-                <div key={i} className="line">
-                  <span>{i + 1}.</span>
-                  <select
-                    aria-label="Практика"
-                    value={s.practiceId}
-                    onChange={(e) => update({ practiceId: e.target.value })}
-                  >
-                    {options.map((o) => (
-                      <option key={o.id} value={o.id}>
-                        {o.ru}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    aria-label="Минуты"
-                    className="minutes"
-                    type="number"
-                    min="1"
-                    max="35791394"
-                    required
-                    value={s.seconds === '' ? '' : s.seconds / 60}
-                    onChange={(e) =>
-                      update({
-                        seconds:
-                          e.target.value === ''
-                            ? ''
-                            : Number(e.target.value) * 60,
-                      })
-                    }
-                  />
-                  мин
-                  <Arrows items={p.steps} i={i} change={steps} />
-                  <button
-                    type="button"
-                    className="icon danger"
-                    title="Убрать этап"
-                    onClick={() => steps(p.steps.filter((_, j) => i !== j))}
-                  >
-                    <X />
-                  </button>
+                <div key={i} className="stack">
+                  <div className="line">
+                    <span>{i + 1}.</span>
+                    <select
+                      aria-label="Практика"
+                      value={s.practiceId}
+                      onChange={(e) => update({ practiceId: e.target.value })}
+                    >
+                      {options.map((o) => (
+                        <option key={o.id} value={o.id}>
+                          {o.ru}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      aria-label="Минуты"
+                      className="minutes"
+                      type="number"
+                      min="1"
+                      max="35791394"
+                      required
+                      value={s.seconds === '' ? '' : s.seconds / 60}
+                      onChange={(e) =>
+                        update({
+                          seconds:
+                            e.target.value === ''
+                              ? ''
+                              : Number(e.target.value) * 60,
+                        })
+                      }
+                    />
+                    мин
+                    <Arrows items={p.steps} i={i} change={steps} />
+                    <button
+                      type="button"
+                      className="icon danger"
+                      title="Убрать этап"
+                      onClick={() => steps(p.steps.filter((_, j) => i !== j))}
+                    >
+                      <X />
+                    </button>
+                  </div>
+                  <div className="line wrap step-ticks">
+                    Тики
+                    <select
+                      aria-label={`Тики этапа ${i + 1}`}
+                      value={s.tickSeconds == null ? 'inherit' : s.tickSeconds === 0 ? 'off' : 'on'}
+                      onChange={(e) => update({
+                        tickSeconds: { inherit: null, off: 0, on: 30 }[e.target.value],
+                      })}
+                    >
+                      <option value="inherit">Как в таймере практики</option>
+                      <option value="off">Выключены</option>
+                      <option value="on">С интервалом</option>
+                    </select>
+                    {s.tickSeconds != null && s.tickSeconds !== 0 && (
+                      <>
+                        <input
+                          aria-label={`Интервал тиков этапа ${i + 1}, сек`}
+                          className="minutes"
+                          type="number"
+                          min="1"
+                          max="2147483647"
+                          required
+                          value={s.tickSeconds}
+                          onChange={(e) => update({
+                            tickSeconds: e.target.value,
+                          })}
+                        />
+                        сек
+                      </>
+                    )}
+                  </div>
                 </div>
               )
             })}

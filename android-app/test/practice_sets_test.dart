@@ -6,9 +6,48 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sadhana/diary.dart';
 import 'package:sadhana/main.dart';
 import 'package:sadhana/practice_sets.dart';
+import 'package:sadhana/set_controls.dart';
+
+class _Server extends SetServer {
+  String? data;
+  String? requested;
+  @override
+  Future<String> download(String uid) async {
+    requested = uid;
+    return data ?? (throw const HttpException('404'));
+  }
+
+  @override
+  Future<List<Map>> published(int offset) async => [];
+}
 
 void main() {
   final example = File('../examples/strength.json').readAsStringSync();
+
+  test('public sets import with a complete timed session', () {
+    for (final (file, minutes) in [
+      ('home-strength', 16),
+      ('yoga', 12),
+      ('focus', 30),
+      ('tidy', 10),
+      ('journal', 8),
+    ]) {
+      final doc = parseSet(
+        File('../examples/public/$file.json').readAsStringSync(),
+      );
+      final members = [
+        for (final row in doc['practices'])
+          Practice.from({...row as Map, 'archived': false}),
+      ];
+      final session = members.singleWhere((p) => p.isComposite);
+      expect(session.totalSeconds, minutes * 60, reason: file);
+      expect(
+        session.steps.map((s) => s.practiceId).toSet(),
+        members.where((p) => p.canBeStep).map((p) => p.id).toSet(),
+        reason: file,
+      );
+    }
+  });
 
   test('legacy definitions keep IDs; export is scoped and anonymizes IDs', () {
     final prefs = DiaryPreferences({
@@ -49,6 +88,36 @@ void main() {
     expect(parseSet(data)['practices'][1]['steps'][1]['seconds'], 120);
   });
 
+  test(
+    'version 2 preserves mixed step ticks and rejects invalid intervals',
+    () {
+      final data = exportSet(const PracticeSet(defaultSetId, 'Test'), const [
+        Practice('step', 'Этап', 'Step', timed: true),
+        Practice(
+          'plan',
+          'План',
+          'Plan',
+          timed: true,
+          steps: [
+            PracticeStep('step', 60),
+            PracticeStep('step', 60, tickSeconds: 0),
+            PracticeStep('step', 60, tickSeconds: 9),
+          ],
+        ),
+      ]);
+      final wire = jsonDecode(data);
+      expect(wire['version'], 2);
+      final steps = PracticeStep.fromList(
+        parseSet(data)['practices'][1]['steps'],
+      );
+      expect(steps.map((s) => s.withSeconds(120).tickSeconds), [null, 0, 9]);
+      for (final invalid in [-1, 1.5, 0x80000000, '15']) {
+        wire['steps']['rows'][0][3] = invalid;
+        expect(() => parseSet(jsonEncode(wire)), throwsFormatException);
+      }
+    },
+  );
+
   test('personal sessions stay out of default set exports', () {
     final data = exportSet(const PracticeSet(defaultSetId, 'Yoga'), [
       ...practices,
@@ -86,6 +155,83 @@ void main() {
       }
     },
   );
+
+  testWidgets('UID is copied, used for refresh and kept on download', (
+    tester,
+  ) async {
+    const uid = 'abcdef0123456789abcdef0123456789abcdef0123456789';
+    const db = MethodChannel('dev.sadhana.diary/database');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final server = _Server();
+    final saves = <Map>[];
+    String? copied;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = call.arguments['text'];
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    messenger.setMockMethodCallHandler(db, (call) async {
+      expect(call.method, 'saveSet');
+      saves.add(call.arguments as Map);
+      return 'new';
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(db, null));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CatalogScreen(
+          sets: const {},
+          catalog: practices,
+          defaultUid: uid,
+          server: server,
+          detail: (_) => const SizedBox(),
+          onSaved: () async {},
+        ),
+      ),
+    );
+    Future<void> tap(Finder f) async {
+      await tester.ensureVisible(f);
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.byTooltip('Copy UID'));
+    expect(copied, uid);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tap(find.byTooltip('Update from server'));
+    expect(server.requested, uid);
+    expect(find.text('This set is not on the server.'), findsOneWidget);
+    expect(saves, isEmpty);
+    server.data = example;
+    await tap(find.byTooltip('Update from server'));
+    await tap(find.text('Cancel'));
+    expect(saves, isEmpty);
+    await tap(find.byTooltip('Update from server'));
+    await tap(find.text('Update'));
+    expect(saves.single['id'], defaultSetId);
+    expect(saves.single['uid'], uid);
+    final wire = parseSet(
+      exportSet(
+        const PracticeSet(defaultSetId, 'Test', uid: uid),
+        practices.reversed,
+        forServer: true,
+      ),
+    );
+    expect(
+      saves.single['current'][0]['remoteId'],
+      wire['practices'].last['id'],
+    );
+    await tap(find.text('Public sets and UID'));
+    await tester.enterText(find.byType(TextField), uid);
+    await tester.pump();
+    await tap(find.byTooltip('Download'));
+    await tap(find.text('Add'));
+    expect(saves.last['id'], isNull);
+    expect(saves.last['uid'], uid);
+    expect(saves.last['current'], isNull);
+  });
 
   testWidgets(
     'catalog selects a set, preserves active practices and saves in selected set',
@@ -132,17 +278,19 @@ void main() {
       await tester.pumpWidget(const SadhanaApp());
       await tester.pumpAndSettle();
       await tap(find.byTooltip('Edit list'));
-      await tap(find.byTooltip('Manage sets'));
+      expect(find.byType(SwitchListTile), findsNothing);
       await tap(find.text('Create set'));
       await tap(find.text('Save'));
       expect(find.text('Enter a name'), findsOneWidget);
       await tester.enterText(find.byType(TextFormField).first, 'Strength');
       await tap(find.text('Save'));
       expect(find.text('Kirtan'), findsNothing);
+      await tap(find.text('Strength'));
       await tap(find.text('Add practice'));
       await tester.enterText(find.byType(TextFormField).first, 'Squats');
       await tap(find.text('Save'));
       expect(saved?['setId'], 'strength');
+      await tap(find.byType(BackButton));
       await tap(find.byType(BackButton));
       expect(find.text('Squats'), findsOneWidget);
       expect(find.text('Kirtan'), findsOneWidget);

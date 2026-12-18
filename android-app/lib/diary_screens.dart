@@ -6,18 +6,17 @@ import 'package:intl/intl.dart';
 import 'diary.dart';
 import 'diary_editor.dart';
 import 'practice_editor.dart';
-import 'set_controls.dart';
+import 'practice_sets.dart';
 import 'practice_alarms.dart';
 import 'ui.dart';
 import 'points_settings.dart';
 
-class CatalogScreen extends StatefulWidget {
-  const CatalogScreen({
+class PracticeSetScreen extends StatefulWidget {
+  const PracticeSetScreen({
     required this.initial,
+    required this.settingsFor,
     required this.sets,
-    required this.selectedSet,
-    required this.onSelect,
-    required this.onSetsChanged,
+    required this.set,
     required this.catalog,
     required this.onChange,
     required this.onPracticeSaved,
@@ -30,33 +29,27 @@ class CatalogScreen extends StatefulWidget {
   final Future<void> Function(String, PointsFormula?) onFormulaChanged;
   final Map<String, Practice> catalog;
   final Map<String, PracticeSet> sets;
-  final String selectedSet;
-  final ValueChanged<String> onSelect;
-  final Future<void> Function() onSetsChanged;
+  final PracticeSet set;
   final Set<String> initial;
+  final TimerSettings Function(Practice) settingsFor;
   final Future<void> Function(String, bool) onChange;
   final Future<Practice> Function(Practice) onPracticeSaved;
 
   @override
-  State<CatalogScreen> createState() => _CatalogScreenState();
+  State<PracticeSetScreen> createState() => _PracticeSetScreenState();
 }
 
-class _CatalogScreenState extends State<CatalogScreen> {
+class _PracticeSetScreenState extends State<PracticeSetScreen> {
   late final Set<String> _selection = {...widget.initial};
   final Set<String> _pending = {};
   late final _formulas = {...widget.formulas};
   late final _catalog = {...widget.catalog};
-  late String _selectedSet = widget.selectedSet;
-
-  void _select(String id) {
-    setState(() => _selectedSet = id);
-    widget.onSelect(id);
-  }
-
   Map<String, Practice> get _current => {
     for (final p in _catalog.values)
-      if (p.setId == _selectedSet ||
-          _selectedSet == defaultSetId && p.setId != scheduleSetId && !widget.sets.containsKey(p.setId))
+      if (p.setId == widget.set.id ||
+          widget.set.id == defaultSetId &&
+              p.setId != scheduleSetId &&
+              !widget.sets.containsKey(p.setId))
         p.id: p,
   };
 
@@ -65,7 +58,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
       MaterialPageRoute(
         builder: (_) => PracticeEditor(
           catalog: _current,
-          setId: _selectedSet,
+          settingsFor: widget.settingsFor,
+          setId: widget.set.id,
           sets: widget.sets,
           practice: practice,
           hasFormulaOverride: _formulas.containsKey(practice?.id),
@@ -172,7 +166,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     return Scaffold(
       appBar: AppBar(
         title: OneLine(
-          Text(context.textFor('Каталог практик', 'Practice catalog')),
+          Text(widget.set.name, maxLines: 1, overflow: TextOverflow.ellipsis),
         ),
       ),
       bottomNavigationBar: BottomActionBar(
@@ -198,26 +192,32 @@ class _CatalogScreenState extends State<CatalogScreen> {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  SetControls(
-                    sets: widget.sets,
-                    selected: _selectedSet,
-                    catalog: _catalog.values,
-                    onSelect: _select,
-                    onSaved: (id) async {
-                      await widget.onSetsChanged();
-                      if (!mounted) return;
-                      _catalog.addAll(widget.catalog);
-                      _selection.removeWhere(
-                        (key) => _catalog[key]?.archived == true,
-                      );
-                      _select(id);
-                    },
-                  ),
+                  if (widget.set.description.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: Space.s),
+                      child: Text(widget.set.description),
+                    ),
+                  if (widget.set.url.isNotEmpty)
+                    TextButton.icon(
+                      onPressed: () async {
+                        try {
+                          await SetFiles.open(widget.set.url);
+                        } catch (error) {
+                          if (context.mounted) showStorageError(context, error);
+                        }
+                      },
+                      icon: const Icon(Icons.open_in_new, size: 18),
+                      label: Text(
+                        widget.set.url,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                   Text(
                     visible.isEmpty
                         ? context.textFor(
-                            'Каталог пуст. Добавьте свою практику.',
-                            'The catalog is empty. Add your own practice.',
+                            'В наборе пока нет практик. Добавьте свою.',
+                            'The set is empty. Add your own practice.',
                           )
                         : context.textFor(
                             'Включённые практики показываются на экране «Сегодня». '
@@ -501,8 +501,8 @@ class TodayScreen extends StatelessWidget {
                   'Choose what you practice',
                 ),
                 detail: context.textFor(
-                  'Включите практики в каталоге, и они появятся здесь.',
-                  'Turn practices on in the catalog and they will appear here.',
+                  'Откройте набор и включите практики, чтобы они появились здесь.',
+                  'Open a set and turn on practices to show them here.',
                 ),
                 action: FilledButton.icon(
                   onPressed: onCatalog,
@@ -595,8 +595,7 @@ class TodayScreen extends StatelessWidget {
     for (final run in runs.values) {
       final ordered = [...run]..sort((a, b) => b.id.compareTo(a.id));
       final parent = catalog[ordered.first.compositeId];
-      final first = ordered.first.savedAt;
-      final time = TimeOfDay(hour: first.hour, minute: first.minute);
+      final time = ordered.first.startTime;
       yield heading(
         [
           if (parent != null) context.practiceTitle(parent),
@@ -1145,10 +1144,7 @@ class _PracticeStatus extends StatelessWidget {
 }
 
 List<String> _entryDetails(BuildContext context, DiaryEntry entry) => [
-  TimeOfDay(
-    hour: entry.savedAt.hour,
-    minute: entry.savedAt.minute,
-  ).format(context),
+  entry.startTime.format(context),
   if (entry.durationMinutes case final minutes?) context.minutesText(minutes),
   if (entry.distance case final km?)
     '${context.number(km)} ${context.textFor('км', 'km')}',

@@ -38,7 +38,7 @@ void main() {
 
       await pump(290, 1.4);
       expect(tester.takeException(), isNull);
-      expect(rating, 4);
+      expect(rating, 5);
       await tester.tap(find.text('7'));
       await tester.pumpAndSettle();
       expect(rating, 7);

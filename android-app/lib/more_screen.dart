@@ -67,6 +67,15 @@ class MoreScreen extends StatelessWidget {
         ),
         group([
           tile(
+            icon: Doodle.checklist,
+            title: context.textFor('Наборы практик', 'Practice sets'),
+            subtitle: context.textFor(
+              'Что показывать на «Сегодня», расчёт очков',
+              'What Today shows, points formulas',
+            ),
+            onTap: onCatalog,
+          ),
+          tile(
             icon: Doodle.calendar,
             title: context.textFor('История', 'History'),
             subtitle: context.textFor(
@@ -74,15 +83,6 @@ class MoreScreen extends StatelessWidget {
               'Every entry by day',
             ),
             onTap: onHistory,
-          ),
-          tile(
-            icon: Doodle.checklist,
-            title: context.textFor('Каталог практик', 'Practice catalog'),
-            subtitle: context.textFor(
-              'Что показывать на «Сегодня», расчёт очков',
-              'What Today shows, points formulas',
-            ),
-            onTap: onCatalog,
           ),
         ]),
         SectionLabel(context.textFor('Приложение', 'App')),

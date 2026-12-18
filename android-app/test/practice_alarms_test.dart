@@ -131,6 +131,7 @@ void main() {
     await tap(find.text('Kirtan').last);
     await tap(find.text('Add a practice'));
     await tap(find.text('Svadhyaya').last);
+    await tap(find.text('Step ticks').last);
     for (final day in ['Tue', 'Thu', 'Fri', 'Sat', 'Sun']) {
       await tap(find.text(day));
     }
@@ -147,7 +148,7 @@ void main() {
     expect(practice?['setId'], scheduleSetId);
     expect(practice?['steps'], [
       {'practiceId': 'kirtan', 'seconds': 600},
-      {'practiceId': 'svadhyaya', 'seconds': 0},
+      {'practiceId': 'svadhyaya', 'seconds': 0, 'tickSeconds': 30},
     ]);
     expect(practice?['ru'], 'Morning session');
     expect(saved?['minute'], 6 * 60 + 30);

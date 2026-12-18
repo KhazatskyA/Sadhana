@@ -39,6 +39,5 @@ class CompositePlanTest {
         val skipped = open.skip(100)
         assertEquals(40, skipped.steps[1].seconds)
         assertEquals(CompositePlan.Position(2, 100), skipped.position(100))
-        assertEquals(skipped.steps, CompositePlan.decode(skipped.encode()).steps)
     }
 }

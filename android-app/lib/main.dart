@@ -11,6 +11,7 @@ import 'diary_editor.dart';
 import 'diary_screens.dart';
 import 'practice_alarms.dart';
 import 'sound_settings.dart';
+import 'set_controls.dart';
 import 'ui.dart';
 import 'more_screen.dart';
 import 'progress_screen.dart';
@@ -113,15 +114,15 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
   late TimerFocus _timerFocus = widget.preferences.timerFocus;
   late final _catalog = {...widget.preferences.catalog};
   late final _sets = {...widget.preferences.sets};
-  String _selectedSet = defaultSetId;
   DateTime _day = calendarDay(DateTime.now());
+  TimeOfDay _clock = TimeOfDay.now();
   bool _showYesterday = false;
   late Future<DiaryProgress> _progress = widget.store.progress(_day);
   List<PracticeAlarm> _alarms = const [];
 
   /// «Записи за сегодня» start folded on every launch.
   final Set<TodaySection> _folded = {TodaySection.entries};
-  late final Timer _dateCheck;
+  Timer? _dateCheck;
   int _alarmOpens = 0;
   bool _timerMayBeDetached = false;
   bool _compositeOpen = false;
@@ -130,10 +131,7 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _dateCheck = Timer.periodic(
-      const Duration(seconds: 3),
-      (_) => _updateDay(),
-    );
+    _updateDay();
     PracticeAlarmStore.navigation.setMethodCallHandler((call) async {
       if (call.method == 'openToday') await _openTodayFromAlarm();
     });
@@ -173,9 +171,7 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
         if (practice.isComposite) {
           steps.addAll(practice.steps);
         } else {
-          final settings =
-              _timerSettings[id] ??
-              widget.preferences.defaultTimerSettings(practice);
+          final settings = _settingsFor(practice);
           steps.add(
             PracticeStep(id, practice.timed ? settings.wakeMinutes * 60 : 0),
           );
@@ -284,7 +280,7 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    _dateCheck.cancel();
+    _dateCheck?.cancel();
     PracticeAlarmStore.navigation.setMethodCallHandler(null);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -296,13 +292,25 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
   }
 
   void _updateDay() {
-    if (calendarDay(DateTime.now()) != _day) _refresh();
+    final now = DateTime.now();
+    _dateCheck?.cancel();
+    _dateCheck = Timer(
+      Duration(milliseconds: 60000 - now.millisecondsSinceEpoch % 60000),
+      _updateDay,
+    );
+    final time = TimeOfDay.fromDateTime(now);
+    if (calendarDay(now) != _day) {
+      _refresh();
+    } else if (time != _clock) {
+      setState(() => _clock = time);
+    }
   }
 
   void _refresh() => setState(() {
     final today = calendarDay(DateTime.now());
     if (today != _day) _showYesterday = false;
     _day = today;
+    _clock = TimeOfDay.now();
     _progress = widget.store.progress(_day);
   });
 
@@ -345,72 +353,80 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
     widget.onRestored();
   }
 
+  TimerSettings _settingsFor(Practice practice) =>
+      _timerSettings[practice.id] ??
+      widget.preferences.defaultTimerSettings(practice);
+
   Future<void> _showCatalog() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (context) => CatalogScreen(
-          initial: _active,
           sets: _sets,
-          selectedSet: _selectedSet,
-          onSelect: (id) => _selectedSet = id,
-          onSetsChanged: () async {
+          defaultUid: widget.preferences.defaultSetUid,
+          catalog: _catalog.values,
+          onSaved: () async {
             final data = await widget.store.preferences();
-            if (mounted) {
-              setState(() {
-                _sets
-                  ..clear()
-                  ..addAll(data.sets);
-                _active.removeWhere((id) => data.catalog[id]?.archived == true);
-                if (!_sets.containsKey(_selectedSet)) {
-                  _selectedSet = defaultSetId;
-                }
-                _catalog.addAll(data.catalog);
-              });
-            }
-          },
-          catalog: _catalog,
-          formulas: _formulas,
-          onFormulaChanged: (id, formula) async {
-            await widget.store.setFormula(id, formula);
             if (!mounted) return;
             setState(() {
-              if (formula == null) {
-                _formulas.remove(id);
-              } else {
-                _formulas[id] = formula;
-              }
+              _sets
+                ..clear()
+                ..addAll(data.sets);
+              _active
+                ..clear()
+                ..addAll(data.active);
+              _catalog.addAll(data.catalog);
+              _progress = widget.store.progress(_day);
             });
           },
-          onPracticeSaved: (changes) async {
-            final saved = await widget.store.savePractice(changes);
-            if (mounted) {
+          detail: (set) => PracticeSetScreen(
+            initial: _active,
+            settingsFor: _settingsFor,
+            sets: _sets,
+            set: set,
+            catalog: _catalog,
+            formulas: _formulas,
+            onFormulaChanged: (id, formula) async {
+              await widget.store.setFormula(id, formula);
+              if (!mounted) return;
               setState(() {
-                if (saved.isComposite ||
-                    (_catalog[saved.id]?.archived != saved.archived &&
-                        changes.id.isNotEmpty)) {
-                  _progress = widget.store.progress(_day);
-                }
-                _catalog[saved.id] = saved;
-                if (saved.archived) {
-                  _active.remove(saved.id);
-                } else if (changes.id.isEmpty) {
-                  _active.add(saved.id);
+                if (formula == null) {
+                  _formulas.remove(id);
+                } else {
+                  _formulas[id] = formula;
                 }
               });
-            }
-            return saved;
-          },
-          onChange: (id, active) async {
-            await widget.store.setActive(id, active);
-            if (!mounted) return;
-            setState(() {
-              if (active) {
-                _active.add(id);
-              } else {
-                _active.remove(id);
+            },
+            onPracticeSaved: (changes) async {
+              final saved = await widget.store.savePractice(changes);
+              if (mounted) {
+                setState(() {
+                  if (saved.isComposite ||
+                      (_catalog[saved.id]?.archived != saved.archived &&
+                          changes.id.isNotEmpty)) {
+                    _progress = widget.store.progress(_day);
+                  }
+                  _catalog[saved.id] = saved;
+                  if (saved.archived) {
+                    _active.remove(saved.id);
+                  } else if (changes.id.isEmpty) {
+                    _active.add(saved.id);
+                  }
+                });
               }
-            });
-          },
+              return saved;
+            },
+            onChange: (id, active) async {
+              await widget.store.setActive(id, active);
+              if (!mounted) return;
+              setState(() {
+                if (active) {
+                  _active.add(id);
+                } else {
+                  _active.remove(id);
+                }
+              });
+            },
+          ),
         ),
       ),
     );
@@ -423,6 +439,7 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
       MaterialPageRoute(
         builder: (_) => SessionEditor(
           session: session,
+          settingsFor: _settingsFor,
           catalog: _catalog,
           store: widget.store,
         ),
@@ -496,8 +513,8 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
         SnackBar(
           content: Text(
             context.textFor(
-              'Проверьте этапы составной практики в каталоге.',
-              'Check the steps of this practice in the catalog.',
+              'Проверьте этапы составной практики в её наборе.',
+              'Check the steps of this practice in its set.',
             ),
           ),
         ),
@@ -518,9 +535,7 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
             autostart: autostart,
             onPlanChanged: (practice) =>
                 setState(() => _catalog[practice.id] = practice),
-            settingsFor: (member) =>
-                _timerSettings[member.id] ??
-                widget.preferences.defaultTimerSettings(member),
+            settingsFor: _settingsFor,
           ),
         ),
       );
@@ -547,39 +562,39 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
     ({int? seconds})? sessionWake,
   }) async {
     final alarmOpens = _alarmOpens;
-    final measuredMinutes = await Navigator.of(context).push<int>(
-      MaterialPageRoute(
-        builder: (context) => TimerScreen(
-          resuming: resuming,
-          initialElapsed: initialElapsed,
-          sessionWake: sessionWake,
-          preserveSessionOnDispose: () => alarmOpens != _alarmOpens,
-          practice: practice,
-          store: widget.store,
-          settings:
-              _timerSettings[practice.id] ??
-              widget.preferences.defaultTimerSettings(practice),
-          focus: _timerFocus,
-          onFocusChanged: (focus) => _timerFocus = focus,
-          onSettingsChanged: (settings) =>
-              _timerSettings[practice.id] = settings,
-          audioNames: _audioFiles[practice.id] ?? const [],
-          onAudioChanged: (names) {
-            if (names.isEmpty) {
-              _audioFiles.remove(practice.id);
-            } else {
-              _audioFiles[practice.id] = names;
-            }
-          },
-        ),
-      ),
-    );
-    if (measuredMinutes == null || !mounted) return;
+    final measurement = await Navigator.of(context)
+        .push<({int minutes, DateTime started})>(
+          MaterialPageRoute(
+            builder: (context) => TimerScreen(
+              resuming: resuming,
+              initialElapsed: initialElapsed,
+              sessionWake: sessionWake,
+              preserveSessionOnDispose: () => alarmOpens != _alarmOpens,
+              practice: practice,
+              store: widget.store,
+              settings: _settingsFor(practice),
+              focus: _timerFocus,
+              onFocusChanged: (focus) => _timerFocus = focus,
+              onSettingsChanged: (settings) =>
+                  _timerSettings[practice.id] = settings,
+              audioNames: _audioFiles[practice.id] ?? const [],
+              onAudioChanged: (names) {
+                if (names.isEmpty) {
+                  _audioFiles.remove(practice.id);
+                } else {
+                  _audioFiles[practice.id] = names;
+                }
+              },
+            ),
+          ),
+        );
+    if (measurement == null || !mounted) return;
     if (await editEntry(
           context,
           widget.store,
           practice,
-          measuredMinutes: measuredMinutes,
+          measuredMinutes: measurement.minutes,
+          started: measurement.started,
         ) &&
         mounted) {
       _refresh();
@@ -626,10 +641,24 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
       title: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            _showYesterday
-                ? context.textFor('Вчера', 'Yesterday')
-                : context.textFor('Сегодня', 'Today'),
+          OneLine(
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  _showYesterday
+                      ? context.textFor('Вчера', 'Yesterday')
+                      : context.textFor('Сегодня', 'Today'),
+                ),
+                if (!_showYesterday) ...[
+                  const SizedBox(width: Space.m),
+                  Text(
+                    _clock.format(context),
+                    style: theme.textTheme.titleLarge,
+                  ),
+                ],
+              ],
+            ),
           ),
           OneLine(
             Text(
@@ -767,9 +796,14 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
               icon: const DoodleIcon(Doodle.sun),
               label: context.textFor('Сегодня', 'Today'),
             ),
-            NavigationDestination(
-              icon: const DoodleIcon(Doodle.alarm),
-              label: context.textFor('Расписание', 'Schedule'),
+            DefaultTextStyle.merge(
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+              child: NavigationDestination(
+                icon: const DoodleIcon(Doodle.alarm),
+                label: context.textFor('Расписание', 'Schedule'),
+              ),
             ),
             NavigationDestination(
               icon: const DoodleIcon(Doodle.sprout),

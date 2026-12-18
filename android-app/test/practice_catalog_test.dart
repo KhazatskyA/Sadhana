@@ -92,7 +92,8 @@ void main() {
       await tester.pumpAndSettle();
       Future<void> openCatalog() async {
         await tap(find.text('More'));
-        await tap(find.text('Practice catalog'));
+        await tap(find.text('Practice sets'));
+        await tap(find.text('My practices'));
       }
 
       await openCatalog();
@@ -126,6 +127,7 @@ void main() {
       await tap(save);
       expect(catalog['custom_test']?['coefficient'], 1.5);
       await tap(find.byType(BackButton));
+      await tap(find.byType(BackButton));
       await tap(find.byTooltip('App language'));
       await tap(find.widgetWithText(CheckedPopupMenuItem<String>, 'Русский'));
       await tap(find.text('Сегодня').last);
@@ -147,6 +149,7 @@ void main() {
       await tap(find.byTooltip('Log practice'));
       await pickNumber(tester, 'repetitions', {'whole-1': 8});
       await tap(save);
+      expect(entries.single['rating'], 5);
       expect(entries.single['quantity'], 8);
       expect(entries.single['unit_label'], 'repetitions');
 
@@ -202,11 +205,12 @@ void main() {
       await tap(find.widgetWithText(FilledButton, 'Delete'));
       expect(find.text('Strength'), findsNothing);
       await tap(find.byType(BackButton));
+      await tap(find.byType(BackButton));
       await tap(find.text('Today'));
       expect(find.byTooltip('Log practice'), findsNothing);
       expect(find.textContaining('8 repetitions'), findsOneWidget);
       await tap(find.text('Progress'));
-      expect(find.text('48 points'), findsOneWidget);
+      expect(find.text('60 points'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

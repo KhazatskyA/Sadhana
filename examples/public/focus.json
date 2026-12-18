@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "set": {
+    "fields": ["name", "description", "url"],
+    "rows": [
+      ["Работа без отвлечений", "30 минут на одну задачу. Выберите конкретный результат, например черновик письма. Если вспомните о другом деле, запишите его и вернитесь к задаче.", ""]
+    ]
+  },
+  "practices": {
+    "fields": ["id", "ru", "en", "timed", "supportsTicks", "ticksByDefault", "source", "coefficient", "unitLabel"],
+    "rows": [
+      ["goal", "Записать цель одним предложением", "Write a one-sentence goal", true, false, false, "minutes", 0.1, null],
+      ["prepare", "Убрать телефон и закрыть лишние вкладки", "Put the phone away and close unused tabs", true, false, false, "minutes", 0.1, null],
+      ["focus", "Работать над одной задачей", "Work on one task", true, false, false, "minutes", 0.1, null],
+      ["review", "Отметить результат и записать следующий шаг", "Record the result and the next step", true, false, false, "minutes", 0.1, null],
+      ["break", "Отдохнуть без экрана", "Take a screen-free break", true, false, false, "minutes", 0.1, null],
+      ["session", "Полчаса на одну задачу", "Half an hour on one task", true, false, false, "completion", 0, null]
+    ]
+  },
+  "steps": {
+    "fields": ["parentId", "practiceId", "seconds"],
+    "rows": [
+      ["session", "goal", 60],
+      ["session", "prepare", 60],
+      ["session", "focus", 1500],
+      ["session", "review", 60],
+      ["session", "break", 120]
+    ]
+  }
+}

@@ -10,7 +10,7 @@ import 'number_picker.dart';
 import 'diary.dart';
 import 'sound_settings.dart';
 import 'ui.dart';
-import 'ui_sounds.dart';
+import 'step_ticks.dart';
 
 class PracticeAlarmStore {
   const PracticeAlarmStore();
@@ -479,12 +479,15 @@ class SessionEditor extends StatefulWidget {
     required this.catalog,
     required this.store,
     this.copy = false,
+    this.settingsFor,
     super.key,
   });
 
   final ScheduledSession? session;
   final Map<String, Practice> catalog;
   final DiaryStore store;
+
+  final TimerSettings Function(Practice)? settingsFor;
 
   /// Edits a new copy of [session].
   final bool copy;
@@ -543,7 +546,8 @@ class _SessionEditorState extends State<SessionEditor> {
       for (final practice in widget.catalog.values)
         if (setId == scheduleSetId
             ? practice.canBeSessionStep
-            : practice.setId == setId && practice.canBeStep) practice,
+            : practice.setId == setId && practice.canBeStep)
+          practice,
     ];
     final picked = await showModalBottomSheet<Practice>(
       context: context,
@@ -748,6 +752,7 @@ class _SessionEditorState extends State<SessionEditor> {
           catalog: widget.catalog,
           store: widget.store,
           copy: true,
+          settingsFor: widget.settingsFor,
         ),
       ),
     );
@@ -967,11 +972,9 @@ class _SessionEditorState extends State<SessionEditor> {
                     practice: widget.catalog[item.step.practiceId],
                     step: item.step,
                     enabled: !_busy,
-                    onMinutes: (minutes) => setState(
-                      () => _steps[index] = (
-                        key: item.key,
-                        step: PracticeStep(item.step.practiceId, minutes * 60),
-                      ),
+                    settingsFor: widget.settingsFor,
+                    onChanged: (step) => setState(
+                      () => _steps[index] = (key: item.key, step: step),
                     ),
                     onRemove: () => setState(() => _steps.removeAt(index)),
                   ),
@@ -1119,7 +1122,8 @@ class _StepRow extends StatelessWidget {
     required this.practice,
     required this.step,
     required this.enabled,
-    required this.onMinutes,
+    required this.settingsFor,
+    required this.onChanged,
     required this.onRemove,
     super.key,
   });
@@ -1128,7 +1132,8 @@ class _StepRow extends StatelessWidget {
   final Practice? practice;
   final PracticeStep step;
   final bool enabled;
-  final ValueChanged<int> onMinutes;
+  final TimerSettings Function(Practice)? settingsFor;
+  final ValueChanged<PracticeStep> onChanged;
   final VoidCallback onRemove;
 
   @override
@@ -1156,41 +1161,54 @@ class _StepRow extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: step.seconds == 0
-                ? Sheet(
-                    padding: const EdgeInsets.fromLTRB(
-                      Space.l,
-                      Space.m,
-                      Space.m,
-                      Space.m,
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+            child: Column(
+              children: [
+                step.seconds == 0
+                    ? Sheet(
+                        padding: const EdgeInsets.fromLTRB(
+                          Space.l,
+                          Space.m,
+                          Space.m,
+                          Space.m,
                         ),
-                        Text(
-                          context.textFor('по готовности', 'until done'),
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: colors.onSurfaceVariant,
-                          ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            Text(
+                              context.textFor('по готовности', 'until done'),
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
-                  )
-                : NumberPickerField(
-                    label: title,
-                    value: step.seconds ~/ 60,
-                    suffix: context.textFor('мин', 'min'),
-                    minimum: 1,
-                    maximum: 240,
+                      )
+                    : NumberPickerField(
+                        label: title,
+                        value: step.seconds ~/ 60,
+                        suffix: context.textFor('мин', 'min'),
+                        minimum: 1,
+                        maximum: 240,
+                        enabled: enabled,
+                        onChanged: (value) =>
+                            onChanged(step.withSeconds(value!.toInt() * 60)),
+                      ),
+                if (practice != null)
+                  StepTicks(
+                    step: step,
+                    member: practice,
+                    settingsFor: settingsFor,
                     enabled: enabled,
-                    onChanged: (value) => onMinutes(value!.toInt()),
+                    onChanged: onChanged,
                   ),
+              ],
+            ),
           ),
           IconButton(
             onPressed: enabled ? onRemove : null,

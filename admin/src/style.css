@@ -400,3 +400,7 @@ main > [role='alert'] {
     flex-wrap: wrap;
   }
 }
+dialog .step-ticks select {
+  width: auto;
+  max-width: 100%;
+}

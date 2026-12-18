@@ -5,6 +5,7 @@ import 'package:sadhana/composite_practice.dart';
 import 'package:sadhana/diary.dart';
 import 'package:sadhana/main.dart';
 
+import 'picker_helpers.dart';
 
 const plan = [
   PracticeStep('kirtan', 60),
@@ -180,6 +181,38 @@ extension on WidgetTester {
 }
 
 void main() {
+  testWidgets('repeated steps override intervals independently before start', (
+    tester,
+  ) async {
+    final diary = _Diary();
+    await diary.open(tester, language: 'ru');
+    await tester.tapVisible(find.byTooltip('Открыть занятие'));
+    for (final (step, seconds) in [(1, 5), (2, 0), (3, 8)]) {
+      await tester.tapVisible(find.byTooltip('Тики этапа $step'));
+      await tester.tapVisible(find.text('Тики этапа'));
+      if (seconds > 0) {
+        await pickNumber(tester, 'Интервал тиков', {
+          'whole-2': 0,
+          'whole-1': seconds,
+        }, done: 'Готово');
+      }
+      await tester.tapVisible(find.text('Сохранить'));
+    }
+    expect((diary.practice!['steps'] as List).map((s) => s['tickSeconds']), [
+      5,
+      0,
+      8,
+    ]);
+    await tester.tapVisible(find.text('Начать'));
+    expect((diary.start!['steps'] as List).map((s) => s['intervalSeconds']), [
+      5,
+      null,
+      8,
+    ]);
+    expect(find.byTooltip('Тики этапа 1'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   test('positions and performed time follow the clock, open steps wait', () {
     final steps = [for (final step in plan) SessionStep(step.seconds)];
     expect(sessionPosition(steps, 0), (index: 0, offset: 0));
@@ -227,7 +260,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('a session runs, pauses, saves itself rated 4 and edits', (
+  testWidgets('a session runs, pauses, saves itself rated 5 and edits', (
     tester,
   ) async {
     final diary = _Diary();
@@ -256,12 +289,25 @@ void main() {
       'lesson_4',
       'kirtan',
     ]);
-    expect(diary.entries.map((e) => e['rating']), [4, 4, 4]);
+    final firstMinute = diary.entries.first['start_minute'] as int;
+    expect(diary.entries.map((e) => e['start_minute']), [
+      firstMinute,
+      (firstMinute + 1) % 1440,
+      (firstMinute + 4) % 1440,
+    ]);
+    expect(diary.entries.map((e) => e['rating']), [5, 5, 5]);
     expect(diary.entries.map((e) => e['duration_seconds']), [60, 180, 120]);
     await tester.tapVisible(find.text('Четвёртый урок'));
+    await tester.tapVisible(find.text('Время начала'));
+    Navigator.pop(
+      tester.element(find.byType(TimePickerDialog)),
+      const TimeOfDay(hour: 8, minute: 5),
+    );
+    await tester.pumpAndSettle();
     await tester.tapVisible(find.bySemanticsLabel(RegExp(r'^Оценка 9 из 9')));
     await tester.tapVisible(find.text('Готово').last);
     expect(diary.entries[1]['rating'], 9);
+    expect(diary.entries[1]['start_minute'], 485);
     await tester.tapVisible(find.text('Готово'));
     expect(find.text('Итог занятия'), findsNothing);
     await tester.pumpWidget(const SizedBox());

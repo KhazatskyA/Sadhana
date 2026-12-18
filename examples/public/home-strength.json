@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "set": {
+    "fields": ["name", "description", "url"],
+    "rows": [
+      ["Сила и выносливость дома", "16 минут без тренажёров. Нужны стена и устойчивый стул без колёс. После разминки выполните два круга в своём темпе. Отдыхайте по необходимости.", "https://www.nhs.uk/live-well/exercise/strength-exercises/"]
+    ]
+  },
+  "practices": {
+    "fields": ["id", "ru", "en", "timed", "supportsTicks", "ticksByDefault", "source", "coefficient", "unitLabel"],
+    "rows": [
+      ["march", "Ходьба на месте с движением рук", "March in place with arm swings", true, false, false, "minutes", 0.1, null],
+      ["heels", "Поочерёдные шаги на пятку вперёд", "Alternating heel digs", true, false, false, "minutes", 0.1, null],
+      ["knees", "Поочерёдный подъём коленей", "Alternating knee lifts", true, false, false, "minutes", 0.1, null],
+      ["shoulders", "Круги плечами назад", "Backward shoulder rolls", true, false, false, "minutes", 0.1, null],
+      ["stand", "Вставания со стула без рывков", "Slow sit-to-stands", true, false, false, "minutes", 0.1, null],
+      ["wall", "Отжимания от стены", "Wall push-ups", true, false, false, "minutes", 0.1, null],
+      ["calves", "Подъёмы на носки с опорой на стул", "Chair-supported calf raises", true, false, false, "minutes", 0.1, null],
+      ["brisk", "Бодрый шаг на месте", "Brisk marching in place", true, false, false, "minutes", 0.1, null],
+      ["slow", "Спокойная ходьба с замедлением", "Slow walk to cool down", true, false, false, "minutes", 0.1, null],
+      ["session", "Домашняя тренировка в два круга", "Two-round home workout", true, false, false, "completion", 0, null]
+    ]
+  },
+  "steps": {
+    "fields": ["parentId", "practiceId", "seconds"],
+    "rows": [
+      ["session", "march", 180],
+      ["session", "heels", 60],
+      ["session", "knees", 60],
+      ["session", "shoulders", 60],
+      ["session", "stand", 60],
+      ["session", "wall", 60],
+      ["session", "calves", 60],
+      ["session", "brisk", 60],
+      ["session", "stand", 60],
+      ["session", "wall", 60],
+      ["session", "calves", 60],
+      ["session", "brisk", 60],
+      ["session", "slow", 120]
+    ]
+  }
+}

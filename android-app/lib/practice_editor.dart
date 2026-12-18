@@ -4,6 +4,7 @@ import 'diary.dart';
 import 'number_picker.dart';
 import 'points_settings.dart';
 import 'ui.dart';
+import 'step_ticks.dart';
 
 Future<bool> confirmPracticeDeletion(
   BuildContext context,
@@ -32,8 +33,8 @@ Future<bool> confirmPracticeDeletion(
     context,
     title: context.textFor('Удалить практику?', 'Delete practice?'),
     message: context.textFor(
-      '«$title» исчезнет из каталога. Записи и очки сохранятся.',
-      '“$title” will disappear from the catalog. Its entries and points will be kept.',
+      '«$title» исчезнет из набора. Записи и очки сохранятся.',
+      '“$title” will be removed from its set. Its entries and points will be kept.',
     ),
     confirm: context.textFor('Удалить', 'Delete'),
   );
@@ -43,6 +44,7 @@ class PracticeEditor extends StatefulWidget {
   const PracticeEditor({
     required this.onSave,
     this.practice,
+    this.settingsFor,
     this.setId = defaultSetId,
     this.sets = const {},
     this.catalog = const {},
@@ -52,6 +54,7 @@ class PracticeEditor extends StatefulWidget {
 
   final Future<void> Function(Practice) onSave;
   final Practice? practice;
+  final TimerSettings Function(Practice)? settingsFor;
   final String setId;
   final Map<String, PracticeSet> sets;
   final Map<String, Practice> catalog;
@@ -170,12 +173,17 @@ class _PracticeEditorState extends State<PracticeEditor> {
               maximum: 0x7fffffff ~/ 60,
               enabled: !_saving,
               onChanged: (value) => setState(
-                () => _steps[index] = PracticeStep(
-                  step.practiceId,
-                  value!.toInt() * 60,
-                ),
+                () => _steps[index] = step.withSeconds(value!.toInt() * 60),
               ),
             ),
+            if (practice != null)
+              StepTicks(
+                step: step,
+                member: practice,
+                settingsFor: widget.settingsFor,
+                enabled: !_saving,
+                onChanged: (updated) => setState(() => _steps[index] = updated),
+              ),
           ],
         ),
       ),
@@ -532,9 +540,9 @@ class _PracticeEditorState extends State<PracticeEditor> {
                   Text(
                     widget.hasFormulaOverride
                         ? context.textFor(
-                            'Сейчас действует своя формула из «Очков» в каталоге. '
+                            'Сейчас действует своя формула из раздела «Очки». '
                                 'Чтобы применить эти значения, нажмите там «По умолчанию» и сохраните.',
-                            'A custom formula from Points in the catalog is active. '
+                            'A custom formula from Points is active. '
                                 'To apply these values, choose Restore defaults there and save.',
                           )
                         : context.textFor(

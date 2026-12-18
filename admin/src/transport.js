@@ -25,16 +25,15 @@ function records({ fields, rows }) {
 }
 
 export function pack(doc) {
+  const rows = doc.practices.flatMap((p) =>
+    p.steps.map((s) => ({ ...s, tickSeconds: s.tickSeconds ?? null, parentId: p.id })),
+  )
+  const timed = rows.some((s) => s.tickSeconds != null)
   return {
-    version: 1,
+    version: timed ? 2 : 1,
     set: table(metadata, [doc]),
     practices: table(practices, doc.practices),
-    steps: table(
-      steps,
-      doc.practices.flatMap((p) =>
-        p.steps.map((s) => ({ ...s, parentId: p.id })),
-      ),
-    ),
+    steps: table(timed ? [...steps, 'tickSeconds'] : steps, rows),
   }
 }
 

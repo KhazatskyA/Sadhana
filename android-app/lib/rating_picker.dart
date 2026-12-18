@@ -4,7 +4,7 @@ import 'craft.dart';
 import 'ui.dart';
 
 /// The rating a new entry starts with, out of 9.
-const defaultRating = 4;
+const defaultRating = 5;
 
 String? ratingLabel(BuildContext context, int rating) => switch (rating) {
   1 => context.textFor('Ужасно', 'Terrible'),

@@ -12,8 +12,8 @@ EnvironmentFile=/etc/sadhana/server.env
 Environment=SADHANA_BIND=[::]:8443
 Environment=SADHANA_DB=/var/lib/sadhana/sadhana.sqlite
 Environment=SADHANA_STATIC=/opt/sadhana/dist
-LoadCredential=fullchain.pem:/etc/letsencrypt/live/vpn.havus.ru/fullchain.pem
-LoadCredential=privkey.pem:/etc/letsencrypt/live/vpn.havus.ru/privkey.pem
+LoadCredential=fullchain.pem:/etc/letsencrypt/live/trainer.havus.online/fullchain.pem
+LoadCredential=privkey.pem:/etc/letsencrypt/live/trainer.havus.online/privkey.pem
 Environment=SADHANA_TLS_CERT=/run/credentials/sadhana.service/fullchain.pem
 Environment=SADHANA_TLS_KEY=/run/credentials/sadhana.service/privkey.pem
 StateDirectory=sadhana

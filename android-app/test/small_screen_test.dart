@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sadhana/main.dart';
 
@@ -44,6 +45,22 @@ void main() {
       final tabs = language == 'ru'
           ? ['Расписание', 'Прогресс', 'Ещё']
           : ['Schedule', 'Progress', 'More'];
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.textContaining(RegExp(r'\d+:\d{2}')),
+        ),
+        findsOneWidget,
+      );
+      final label = tester.renderObject<RenderParagraph>(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text(tabs.first),
+        ),
+      );
+      expect(label.maxLines, 1);
+      expect(label.softWrap, isFalse);
+      expect(label.overflow, TextOverflow.ellipsis);
       for (final tab in tabs) {
         await tester.tap(find.text(tab).last);
         await tester.pumpAndSettle();

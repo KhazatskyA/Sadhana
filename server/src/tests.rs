@@ -79,7 +79,20 @@ async fn sharing_and_privacy() {
         200,
     )
     .await;
-    let upload = call!("POST", "mobile/sets", "key", example(), 200);
+    let uid = token();
+    let submission = json!({"uid":uid,"document":example()});
+    call!(
+        "POST",
+        "mobile/sets",
+        "key",
+        json!({"uid":"bad","document":example()}),
+        422
+    );
+    let upload = call!("POST", "mobile/sets", "key", submission.clone(), 200);
+    assert_eq!(upload["uid"], uid);
+    let mut overwrite = submission.clone();
+    overwrite["document"]["set"]["rows"][0][0] = json!("overwritten");
+    call!("POST", "mobile/sets", "key", overwrite, 409);
     assert_eq!(upload.as_object().unwrap().len(), 1);
     assert_eq!(
         call!("GET", "mobile/sets", "key", empty.clone(), 200)["rows"],
@@ -106,6 +119,13 @@ async fn sharing_and_privacy() {
     let public = call!("GET", "mobile/sets", "key", empty.clone(), 200);
     let listed = json!({"uid":public["rows"][0][0]});
     assert_ne!(listed, upload);
+    call!(
+        "POST",
+        "mobile/sets",
+        "key",
+        json!({"uid":listed["uid"],"document":example()}),
+        409
+    );
     call!("POST", "admin/claim", &one, listed.clone(), 404);
     call!("POST", "mobile/download", "key", listed.clone(), 200);
     call!(
@@ -214,4 +234,44 @@ async fn gzip_transfer() {
             .decode()
             .is_some()
     );
+}
+
+#[tokio::test]
+async fn per_step_intervals_survive_download_and_allow_legacy_clients() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(include_str!("schema.sql")).unwrap();
+    let app = router(db, "key".parse().unwrap(), false);
+    let mut doc = example();
+    doc["version"] = json!(2);
+    doc["steps"]["fields"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("tickSeconds"));
+    for (i, ticks) in [Value::Null, json!(0), json!(7)].into_iter().enumerate() {
+        doc["steps"]["rows"][i].as_array_mut().unwrap().push(ticks);
+    }
+    let uid = token();
+    send(
+        &app,
+        "POST",
+        "mobile/sets",
+        "key",
+        json!({"uid":uid,"document":doc}),
+        200,
+    )
+    .await;
+    for (request, expected) in [
+        (json!({"uid":uid,"maxVersion":2}), doc.clone()),
+        (json!({"uid":uid}), example()),
+    ] {
+        let (download, _) = send(&app, "POST", "mobile/download", "key", request, 200).await;
+        assert_eq!(download["version"], expected["version"]);
+        assert_eq!(download["steps"], expected["steps"]);
+    }
+    for invalid in [json!(-1), json!(1.5), json!(2147483648i64)] {
+        doc["steps"]["rows"][0][3] = invalid;
+        assert!(
+            !serde_json::from_value::<WireSet>(doc.clone()).is_ok_and(|set| set.decode().is_some())
+        );
+    }
 }

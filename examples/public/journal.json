@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "set": {
+    "fields": ["name", "description", "url"],
+    "rows": [
+      ["Вечерний дневник", "8 минут с блокнотом. Запишите по одной мысли на каждый вопрос. После занятия можно перенести главное в комментарии к этапам.", ""]
+    ]
+  },
+  "practices": {
+    "fields": ["id", "ru", "en", "timed", "supportsTicks", "ticksByDefault", "source", "coefficient", "unitLabel"],
+    "rows": [
+      ["memory", "Какой момент дня хочется запомнить?", "What moment do I want to remember?", true, false, false, "minutes", 0.1, null],
+      ["progress", "Что у меня сегодня получилось?", "What went well for me today?", true, false, false, "minutes", 0.1, null],
+      ["gratitude", "Кому и за что хочется сказать спасибо?", "Who am I grateful to, and why?", true, false, false, "minutes", 0.1, null],
+      ["tomorrow", "С какого шага я начну завтра?", "What will I do first tomorrow?", true, false, false, "minutes", 0.1, null],
+      ["session", "Четыре вопроса перед сном", "Four questions before bed", true, false, false, "completion", 0, null]
+    ]
+  },
+  "steps": {
+    "fields": ["parentId", "practiceId", "seconds"],
+    "rows": [
+      ["session", "memory", 120],
+      ["session", "progress", 120],
+      ["session", "gratitude", 120],
+      ["session", "tomorrow", 120]
+    ]
+  }
+}

@@ -1,21 +1,46 @@
-import 'package:flutter/material.dart' show ThemeMode;
+import 'package:flutter/material.dart' show ThemeMode, TimeOfDay;
 import 'package:flutter/services.dart';
 
 import 'ui_sounds.dart';
 
 /// The order in the list defines the step number, even for repeated practices.
 class PracticeStep {
-  const PracticeStep(this.practiceId, this.seconds);
+  const PracticeStep(this.practiceId, this.seconds, {this.tickSeconds});
 
   final String practiceId;
   final int seconds;
 
+  /// Null inherits the individual timer. Zero silences only this occurrence.
+  final int? tickSeconds;
+
+  int ticksFor(Practice member, TimerSettings Function(Practice)? settingsFor) {
+    if (tickSeconds != null) return tickSeconds!;
+    if (!member.supportsTicks) return 0;
+    final settings =
+        settingsFor?.call(member) ??
+        TimerSettings(ticksEnabled: member.ticksByDefault);
+    return settings.ticksEnabled ? settings.intervalSeconds : 0;
+  }
+
+  PracticeStep withSeconds(int value) =>
+      PracticeStep(practiceId, value, tickSeconds: tickSeconds);
+  PracticeStep withTicks(int? value) =>
+      PracticeStep(practiceId, seconds, tickSeconds: value);
+
   static List<PracticeStep> fromList(Object? items) => [
     for (final item in (items as List? ?? const []).cast<Map>())
-      PracticeStep(item['practiceId'] as String, item['seconds'] as int),
+      PracticeStep(
+        item['practiceId'] as String,
+        item['seconds'] as int,
+        tickSeconds: item['tickSeconds'] as int?,
+      ),
   ];
 
-  Map<String, Object> toMap() => {'practiceId': practiceId, 'seconds': seconds};
+  Map<String, Object> toMap() => {
+    'practiceId': practiceId,
+    'seconds': seconds,
+    'tickSeconds': ?tickSeconds,
+  };
 }
 
 class Practice {
@@ -24,6 +49,7 @@ class Practice {
     this.ru,
     this.en, {
     this.setId = defaultSetId,
+    this.remoteId,
     this.timed = false,
     this.supportsTicks = false,
     this.ticksByDefault = false,
@@ -60,6 +86,7 @@ class Practice {
     row['ru'] as String,
     row['en'] as String,
     setId: row['setId'] as String? ?? defaultSetId,
+    remoteId: row['remoteId'] as String?,
     timed: row['timed'] as bool,
     supportsTicks: row['supportsTicks'] as bool,
     ticksByDefault: row['ticksByDefault'] as bool,
@@ -71,6 +98,7 @@ class Practice {
 
   final String id;
   final String setId;
+  final String? remoteId;
   final String ru;
   final String en;
   final bool timed;
@@ -89,6 +117,36 @@ class Practice {
   String title(bool russian) => russian ? ru : en;
   PointsSource get metric => defaultFormula.source;
   bool get usesMinutes => timed || metric == PointsSource.minutes;
+
+  Map<String, Object?> toMap() => {
+    'id': id.isEmpty ? null : id,
+    'setId': setId,
+    'ru': ru,
+    'en': en,
+    'timed': timed,
+    'supportsTicks': supportsTicks,
+    'ticksByDefault': ticksByDefault,
+    'source': metric.name,
+    'coefficient': defaultFormula.coefficient,
+    'unitLabel': unitLabel,
+    'archived': archived,
+    if (isComposite) 'steps': steps.map((step) => step.toMap()).toList(),
+  };
+
+  Practice withSteps(List<PracticeStep> steps) => Practice(
+    id,
+    ru,
+    en,
+    setId: setId,
+    remoteId: remoteId,
+    timed: timed,
+    supportsTicks: supportsTicks,
+    ticksByDefault: ticksByDefault,
+    defaultFormula: defaultFormula,
+    unitLabel: unitLabel,
+    archived: archived,
+    steps: steps,
+  );
 
   Practice asArchived() => Practice(
     id,
@@ -230,10 +288,15 @@ class DiaryEntry {
       compositeId = row['composite_id'] as String?,
       runId = row['run_id'] as String?,
       day = row['day'] as String,
-      savedAt = DateTime.fromMillisecondsSinceEpoch(
-        row['saved_at'] as int,
-        isUtc: true,
-      ).add(Duration(minutes: row['offset_minutes'] as int)),
+      startTime = switch (row['start_minute']) {
+        final int minute => TimeOfDay(hour: minute ~/ 60, minute: minute % 60),
+        _ => TimeOfDay.fromDateTime(
+          DateTime.fromMillisecondsSinceEpoch(
+            row['saved_at'] as int,
+            isUtc: true,
+          ).add(Duration(minutes: row['offset_minutes'] as int)),
+        ),
+      },
       rating = row['rating'] as int,
       durationMinutes = switch (row['duration_seconds']) {
         final int seconds => roundedMinutes(seconds),
@@ -250,7 +313,7 @@ class DiaryEntry {
   final String? compositeId;
   final String? runId;
   final String day;
-  final DateTime savedAt;
+  final TimeOfDay startTime;
   final int rating;
   final int? durationMinutes;
   final bool measured;
@@ -310,20 +373,28 @@ class TimerSettings {
 enum TimerFocus { minutes, seconds }
 
 const defaultSetId = 'default';
+
 /// Personal sessions can combine several sets and are never exported.
 const scheduleSetId = 'schedule';
 
 class PracticeSet {
-  const PracticeSet(this.id, this.name, {this.description = '', this.url = ''});
+  const PracticeSet(
+    this.id,
+    this.name, {
+    this.uid = '',
+    this.description = '',
+    this.url = '',
+  });
 
   factory PracticeSet.from(Map row) => PracticeSet(
     row['id'] as String,
     row['name'] as String,
+    uid: row['uid'] as String? ?? '',
     description: row['description'] as String? ?? '',
     url: row['url'] as String? ?? '',
   );
 
-  final String id, name, description, url;
+  final String id, uid, name, description, url;
 
   Map<String, String> get metadata => {
     'name': name,
@@ -350,6 +421,7 @@ class DiaryPreferences {
                 .entries)
           entry.key as String: (entry.value as List<Object?>).cast<String>(),
       },
+      defaultSetUid = row['defaultSetUid'] as String? ?? '',
       sets = {
         for (final item in (row['sets'] as List? ?? const []).cast<Map>())
           item['id'] as String: PracticeSet.from(item),
@@ -385,6 +457,7 @@ class DiaryPreferences {
   final Map<String, List<String>> audioFiles;
   final int _legacyInterval;
   final Map<String, int> _legacyWakeMinutes;
+  final String defaultSetUid;
   final Map<String, PracticeSet> sets;
   final Map<String, Practice> catalog;
   final Map<String, TimerSettings> timerSettings;
@@ -428,21 +501,10 @@ class DiaryStore {
       _database.invokeMethod('setActive', {'id': id, 'active': active});
 
   Future<Practice> savePractice(Practice practice) async {
-    final row = (await _database.invokeMapMethod('savePractice', {
-      'id': practice.id.isEmpty ? null : practice.id,
-      'setId': practice.setId,
-      'ru': practice.ru,
-      'en': practice.en,
-      'timed': practice.timed,
-      'supportsTicks': practice.supportsTicks,
-      'ticksByDefault': practice.ticksByDefault,
-      'source': practice.metric.name,
-      'coefficient': practice.defaultFormula.coefficient,
-      'unitLabel': practice.unitLabel,
-      'archived': practice.archived,
-      if (practice.isComposite)
-        'steps': practice.steps.map((step) => step.toMap()).toList(),
-    }))!;
+    final row = (await _database.invokeMapMethod(
+      'savePractice',
+      practice.toMap(),
+    ))!;
     UiSounds.play(UiSound.save);
     return Practice.from(row);
   }
@@ -524,6 +586,7 @@ class DiaryStore {
   Future<void> save({
     required Practice practice,
     required int rating,
+    required TimeOfDay startTime,
     DiaryEntry? editing,
     DateTime? newEntryDay,
     int? durationMinutes,
@@ -535,6 +598,7 @@ class DiaryStore {
   }) async {
     await _database.invokeMethod('save', {
       'id': editing?.id,
+      'start_minute': startTime.hour * 60 + startTime.minute,
       if (newEntryDay != null) 'day': dayKey(newEntryDay),
       'practice_id': practice.id,
       'rating': rating,
