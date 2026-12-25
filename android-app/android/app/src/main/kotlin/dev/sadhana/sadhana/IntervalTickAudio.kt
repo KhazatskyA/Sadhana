@@ -14,6 +14,7 @@ internal class IntervalTickAudio(
     private val startedAt: Long,
     private val intervalSeconds: Long,
     private val pulse: ShortArray,
+    private val volume: Float,
     private val onFailure: (IntervalTickAudio, RuntimeException) -> Unit
 ) {
     private val lock = ReentrantLock()
@@ -42,6 +43,7 @@ internal class IntervalTickAudio(
                     if (closed) return
                     val elapsed = SystemClock.elapsedRealtime() - startedAt
                     val wave = IntervalTickWave(intervalSeconds, elapsed, pulse)
+                    output.setVolume(volume)
                     output.play()
                     track = output
                     wave

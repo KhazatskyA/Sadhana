@@ -44,6 +44,7 @@ class PracticeEditor extends StatefulWidget {
   const PracticeEditor({
     required this.onSave,
     this.practice,
+    this.audioButton,
     this.settingsFor,
     this.setId = defaultSetId,
     this.sets = const {},
@@ -54,6 +55,7 @@ class PracticeEditor extends StatefulWidget {
 
   final Future<void> Function(Practice) onSave;
   final Practice? practice;
+  final Widget Function(Practice)? audioButton;
   final TimerSettings Function(Practice)? settingsFor;
   final String setId;
   final Map<String, PracticeSet> sets;
@@ -106,6 +108,7 @@ class _PracticeEditorState extends State<PracticeEditor> {
                   ListTile(
                     leading: PracticeMark(practice),
                     title: Text(context.practiceTitle(practice)),
+                    trailing: widget.audioButton?.call(practice),
                     onTap: () => Navigator.pop(context, practice),
                   ),
             ],
@@ -360,10 +363,7 @@ class _PracticeEditorState extends State<PracticeEditor> {
                       }.values)
                         DropdownMenuItem(
                           value: set.id,
-                          child: Text(
-                            set.name,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                          child: ButtonLabel(set.name),
                         ),
                     ],
                     onChanged: _saving
@@ -486,7 +486,7 @@ class _PracticeEditorState extends State<PracticeEditor> {
                       for (final metric in PointsSource.values)
                         DropdownMenuItem(
                           value: metric,
-                          child: Text(
+                          child: ButtonLabel(
                             metric == PointsSource.quantity
                                 ? context.textFor(
                                     'Своя единица измерения',

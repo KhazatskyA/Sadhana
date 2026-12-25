@@ -250,6 +250,8 @@ void main() {
               'language': 'en',
               'sets': sets,
             };
+          case 'setLastPracticeSet':
+            return null;
           case 'saveSet':
             sets.add({
               'id': 'strength',
@@ -292,7 +294,12 @@ void main() {
       expect(saved?['setId'], 'strength');
       await tap(find.byType(BackButton));
       await tap(find.byType(BackButton));
+      expect(find.text('Kirtan'), findsOneWidget);
+      expect(find.text('Squats'), findsNothing);
+      await tap(find.text('Strength'));
       expect(find.text('Squats'), findsOneWidget);
+      expect(find.text('Kirtan'), findsNothing);
+      await tap(find.text('My practices'));
       expect(find.text('Kirtan'), findsOneWidget);
     },
   );

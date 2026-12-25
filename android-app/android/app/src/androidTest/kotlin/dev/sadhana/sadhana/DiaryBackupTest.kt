@@ -48,6 +48,8 @@ class DiaryBackupTest : InstrumentationTestCase() {
             source.savePractice(MethodCall("savePractice", practice + ("archived" to true)))
             assertEquals(emptyList<String>(), source.preferences()["active"])
             source.setSetting("language", "ru")
+            source.setSetting("last_practice_set", DEFAULT_SET)
+            assertEquals(DEFAULT_SET, source.preferences()["lastPracticeSet"])
             source.setSetting("interval", "45")
             source.setSetting("wake_minutes:running", "5")
             source.setTimerSettings(practiceId, mapOf(
@@ -127,16 +129,21 @@ class DiaryBackupTest : InstrumentationTestCase() {
                 mapOf("practice_id" to child, "rating" to 1 + index * 2,
                     "measured" to true, "duration_seconds" to 60 * (index + 1))
             }
+            val revised = steps.mapIndexed { i, step -> if (i == 2) step + ("seconds" to 180) else step }
+            fun savedSteps() = source.practiceOverrides().single { it["id"] == id }["steps"]
             fun save(items: List<Map<String, Any>>) = source.saveComposite(MethodCall(
-                "saveComposite", mapOf("practiceId" to id, "entries" to items)
+                "saveComposite", mapOf("practiceId" to id, "entries" to items,
+                    "updatedPlan" to (parent + ("steps" to revised)))
             ))
             try {
                 save(rows.mapIndexed { index, row -> if (index == 0) row + ("rating" to 10) else row })
                 fail("Invalid rating should roll back the entire set")
             } catch (_: IllegalArgumentException) {
                 assertTrue(source.days().isEmpty())
+                assertEquals(steps, savedSteps())
             }
             save(rows)
+            assertEquals(revised, savedSteps())
             val entries = source.practiceEntries(id)
             assertEquals(ids, entries.map { it["practice_id"] })
             assertEquals(listOf(1, 3, 5), entries.map { it["rating"] })

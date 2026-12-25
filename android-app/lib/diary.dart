@@ -167,6 +167,22 @@ extension PracticeOrder on Iterable<Practice> {
   /// Keep the original order within both groups.
   Iterable<Practice> get compositesFirst =>
       where((p) => p.isComposite).followedBy(where((p) => !p.isComposite));
+
+  /// Nonempty sets in catalog order, preserving the order of their practices.
+  Map<String, List<Practice>> groupedBySet(Map<String, PracticeSet> sets) {
+    final groups = <String, List<Practice>>{
+      defaultSetId: [],
+      for (final id in sets.keys)
+        if (id != scheduleSetId) id: [],
+    };
+    for (final practice in this) {
+      if (practice.setId == scheduleSetId) continue;
+      // The catalog shows legacy practices with no known set under My practices.
+      (groups[practice.setId] ?? groups[defaultSetId]!).add(practice);
+    }
+    groups.removeWhere((_, practices) => practices.isEmpty);
+    return groups;
+  }
 }
 
 enum PointsSource { completion, minutes, kilometers, quantity }
@@ -407,6 +423,7 @@ class DiaryPreferences {
   DiaryPreferences(Map<Object?, Object?> row)
     : active = (row['active'] as List<Object?>).cast<String>().toSet(),
       language = row['language'] as String?,
+      lastPracticeSet = row['lastPracticeSet'] as String? ?? defaultSetId,
       timerFocus = row['timerFocus'] == 'seconds'
           ? TimerFocus.seconds
           : TimerFocus.minutes,
@@ -452,6 +469,7 @@ class DiaryPreferences {
 
   final Set<String> active;
   final String? language;
+  final String lastPracticeSet;
   final TimerFocus timerFocus;
   final ThemeMode themeMode;
   final Map<String, List<String>> audioFiles;
@@ -514,6 +532,9 @@ class DiaryStore {
 
   Future<void> setThemeMode(ThemeMode mode) =>
       _database.invokeMethod('setTheme', {'theme': mode.name});
+
+  Future<void> setLastPracticeSet(String id) =>
+      _database.invokeMethod('setLastPracticeSet', {'id': id});
 
   Future<void> setTimerFocus(TimerFocus focus) =>
       _database.invokeMethod('setTimerFocus', {'focus': focus.name});
@@ -615,11 +636,13 @@ class DiaryStore {
   /// Returns the run that groups the saved entries.
   Future<String> saveComposite(
     String practiceId,
-    List<Map<String, Object?>> entries,
-  ) async {
+    List<Map<String, Object?>> entries, {
+    Practice? updatedPlan,
+  }) async {
     final run = await _database.invokeMethod<String>('saveComposite', {
       'practiceId': practiceId,
       'entries': entries,
+      'updatedPlan': ?updatedPlan?.toMap(),
     });
     UiSounds.play(UiSound.check);
     return run!;
@@ -652,8 +675,9 @@ class DiaryStore {
   Future<void> setTimerWake(int? seconds) =>
       _timer.invokeMethod('setWake', {'seconds': seconds});
 
-  /// «pause», «resume» or «next» for a running session.
-  Future<void> timerControl(String method) => _timer.invokeMethod(method);
+  /// Target the displayed step so a late tap cannot skip the following one.
+  Future<void> timerControl(String method, {int? step}) =>
+      _timer.invokeMethod(method, step == null ? null : {'step': step});
 
   Future<int> timerElapsed() async =>
       (await _timer.invokeMethod<int>('elapsed'))!;

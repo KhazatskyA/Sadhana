@@ -36,7 +36,8 @@ internal class PracticeTimer(
             "paused" to paused(),
             "startedWall" to state.getLong("startedWall", 0L),
             "steps" to plan()?.steps?.map {
-                mapOf("seconds" to it.seconds, "open" to it.open, "intervalSeconds" to it.interval)
+                mapOf("seconds" to it.seconds, "open" to it.open, "skipped" to it.skipped,
+                    "intervalSeconds" to it.interval)
             }
         )
     }
@@ -61,10 +62,12 @@ internal class PracticeTimer(
         return moved
     }
 
-    /** Ends the current step of the plan now. */
-    fun skip() {
+    fun advance(expectedIndex: Int, skipped: Boolean): Boolean {
         val plan = checkNotNull(plan()) { "No plan" }
-        check(state.edit().putString("plan", plan.skip(elapsed()).encode()).commit())
+        val updated = plan.advance(elapsed(), expectedIndex, skipped)
+        if (updated === plan) return false
+        check(state.edit().putString("plan", updated.encode()).commit())
+        return true
     }
 
     fun announcedStep() = state.getInt("announcedStep", -1)

@@ -60,7 +60,7 @@ class StartTimeField extends StatelessWidget {
     return ListTile(
       contentPadding: EdgeInsets.zero,
       leading: const Icon(Icons.schedule),
-      title: Text(label),
+      title: ButtonLabel(label),
       trailing: Text(
         time.format(context),
         style: Theme.of(context).textTheme.titleMedium,
@@ -223,6 +223,13 @@ class _EntryEditorState extends State<EntryEditor> {
             ? null
             : BottomActionBar(
                 children: [
+                  if (widget.existing == null)
+                    OutlinedButton(
+                      onPressed: _busy
+                          ? null
+                          : () => Navigator.pop(context, false),
+                      child: Text(context.textFor('Отмена', 'Cancel')),
+                    ),
                   FilledButton(
                     onPressed: _busy ? null : _save,
                     child: Text(context.textFor('Сохранить', 'Save')),
@@ -663,23 +670,6 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _showAudio() {
-    final onAudioChanged = widget.onAudioChanged;
-    return showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => _PracticeAudioDialog(
-        store: widget.store,
-        practiceId: widget.practice.id,
-        names: _audioNames,
-        onChanged: (names) {
-          onAudioChanged?.call(names);
-          if (mounted) setState(() => _audioNames = names);
-        },
-      ),
-    );
-  }
-
   /// The dial was turned to [seconds] left: before the start that is the
   /// countdown to set; while timing the countdown ends that far from now.
   void _turnWake(int seconds) => setState(() {
@@ -883,6 +873,7 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final running = _running;
+    final onAudioChanged = widget.onAudioChanged;
     final editable = !running && !_busy;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
@@ -910,7 +901,7 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
                 DoodleIcon(doodle, size: 26, color: colors.onSurface),
                 const SizedBox(width: Space.m),
                 Expanded(
-                  child: Text(
+                  child: ButtonLabel(
                     text,
                     style: theme.textTheme.bodyLarge?.copyWith(fontSize: 17),
                   ),
@@ -942,14 +933,15 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
           ),
           actions: [
             if (!running)
-              IconButton(
-                tooltip: context.textFor('Аудио практики', 'Practice audio'),
-                onPressed: editable ? _showAudio : null,
-                icon: Badge(
-                  isLabelVisible: _audioNames.isNotEmpty,
-                  label: Text('${_audioNames.length}'),
-                  child: const DoodleIcon(Doodle.music),
-                ),
+              PracticeAudioButton(
+                store: widget.store,
+                practice: widget.practice,
+                names: _audioNames,
+                enabled: editable,
+                onChanged: (names) {
+                  onAudioChanged?.call(names);
+                  if (mounted) setState(() => _audioNames = names);
+                },
               ),
             const SizedBox(width: Space.xs),
           ],
@@ -1194,16 +1186,56 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
   }
 }
 
+/// The same local playlist is used by the timer and every occurrence of a step.
+class PracticeAudioButton extends StatelessWidget {
+  const PracticeAudioButton({
+    required this.store,
+    required this.practice,
+    required this.names,
+    required this.onChanged,
+    this.enabled = true,
+    super.key,
+  });
+
+  final DiaryStore store;
+  final Practice practice;
+  final List<String> names;
+  final ValueChanged<List<String>> onChanged;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: context.textFor('Аудио практики', 'Practice audio'),
+    onPressed: !enabled
+        ? null
+        : () => showDialog<void>(
+            context: context,
+            barrierDismissible: false,
+            builder: (context) => _PracticeAudioDialog(
+              store: store,
+              practice: practice,
+              names: names,
+              onChanged: onChanged,
+            ),
+          ),
+    icon: Badge(
+      isLabelVisible: names.isNotEmpty,
+      label: Text('${names.length}'),
+      child: const DoodleIcon(Doodle.music),
+    ),
+  );
+}
+
 class _PracticeAudioDialog extends StatefulWidget {
   const _PracticeAudioDialog({
     required this.store,
-    required this.practiceId,
+    required this.practice,
     required this.names,
     required this.onChanged,
   });
 
   final DiaryStore store;
-  final String practiceId;
+  final Practice practice;
   final List<String> names;
   final ValueChanged<List<String>> onChanged;
 
@@ -1225,9 +1257,9 @@ class _PracticeAudioDialogState extends State<_PracticeAudioDialog> {
     final onChanged = widget.onChanged;
     try {
       final names = removeIndex == null
-          ? await widget.store.pickPracticeAudio(widget.practiceId)
+          ? await widget.store.pickPracticeAudio(widget.practice.id)
           : await widget.store.removePracticeAudio(
-              widget.practiceId,
+              widget.practice.id,
               removeIndex,
             );
       if (names == null) return;
@@ -1250,10 +1282,20 @@ class _PracticeAudioDialogState extends State<_PracticeAudioDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            context.textFor(
-              'Файлы проигрываются по очереди и по кругу, пока работает таймер.',
-              'Files play in order and repeat while the timer is running.',
-            ),
+            context.practiceTitle(widget.practice),
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: Space.s),
+          Text(
+            widget.practice.timed
+                ? context.textFor(
+                    'Файлы проигрываются по кругу в таймере и во всех занятиях с этой практикой.',
+                    'Files loop in the timer and in every session with this practice.',
+                  )
+                : context.textFor(
+                    'Файлы проигрываются по кругу во время этой практики в занятиях по расписанию.',
+                    'Files loop during this practice in scheduled sessions.',
+                  ),
           ),
           for (final (index, name) in _names.indexed)
             ListTile(

@@ -3,9 +3,11 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:sadhana/dial.dart';
 import 'package:sadhana/diary.dart';
 import 'package:sadhana/main.dart';
+import 'package:sadhana/practice_alarms.dart';
 import 'package:sadhana/ui.dart';
 
 Color renderedRingColor(WidgetTester tester, String coefficient) {
@@ -21,6 +23,70 @@ Color renderedRingColor(WidgetTester tester, String coefficient) {
 }
 
 void main() {
+  testWidgets(
+    'session picker shows one set at a time and keeps existing steps',
+    (tester) async {
+      await initializeDateFormatting();
+      tester.view.physicalSize = const Size(360, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const sets = {
+        'other': PracticeSet('other', 'Evening practices'),
+        'empty': PracticeSet('empty', 'Empty set'),
+      };
+      const catalog = {
+        'first': Practice.timed('first', 'Асаны', 'Asanas'),
+        'second': Practice('second', 'Чтение', 'Reading', setId: 'other'),
+        'hidden': Practice(
+          'hidden',
+          'Архив',
+          'Archived',
+          setId: 'empty',
+          archived: true,
+        ),
+      };
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: diaryTheme(Brightness.light),
+          home: const SessionEditor(
+            session: null,
+            catalog: catalog,
+            sets: sets,
+            store: DiaryStore(),
+          ),
+        ),
+      );
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      final add = find.text('Add a practice');
+      Finder choice(String title) => find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text(title),
+      );
+      await tap(add);
+      expect(choice('Asanas'), findsOneWidget);
+      expect(choice('Reading'), findsNothing);
+      await tap(find.text('My practices'));
+      expect(find.text('Empty set'), findsNothing);
+      await tap(find.text('Evening practices').last);
+      expect(choice('Asanas'), findsNothing);
+      await tap(choice('Reading'));
+      await tap(add);
+      expect(choice('Reading'), findsOneWidget);
+      expect(choice('Asanas'), findsNothing);
+      await tap(find.text('Evening practices'));
+      await tap(find.text('My practices').last);
+      await tap(choice('Asanas'));
+      expect(find.text('Reading'), findsOneWidget);
+      expect(find.text('Asanas'), findsOneWidget);
+    },
+  );
+
   testWidgets('saves several practices for selected days and opens Today', (
     tester,
   ) async {
@@ -128,6 +194,7 @@ void main() {
     final save = find.widgetWithText(FilledButton, 'Save');
     expect(tester.widget<FilledButton>(save).onPressed, isNull);
     await tap(find.text('Add a practice'));
+    expect(find.text('Practice set'), findsNothing);
     await tap(find.text('Kirtan').last);
     await tap(find.text('Add a practice'));
     await tap(find.text('Svadhyaya').last);
@@ -144,6 +211,7 @@ void main() {
     await tap(find.byTooltip('Preview sound'));
     expect(preview?.method, 'preview');
     expect(preview?.arguments['id'], 'kalimba');
+    expect(preview?.arguments['alarm'], isTrue);
     await tap(save);
     expect(practice?['setId'], scheduleSetId);
     expect(practice?['steps'], [

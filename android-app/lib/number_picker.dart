@@ -111,16 +111,12 @@ class NumberPickerField extends StatelessWidget {
                   children: [
                     Expanded(
                       flex: 3,
-                      child: Text(
+                      child: ButtonLabel(
                         label,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodyMedium,
                       ),
                     ),
                     const SizedBox(width: Space.m),
-                    // With large text the value shrinks before the label
-                    // has to break a word.
                     Flexible(
                       flex: 2,
                       child: FittedBox(
@@ -259,12 +255,20 @@ class ChoiceField<T> extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  Text(label, style: theme.textTheme.bodyMedium),
+                  Expanded(
+                    flex: 2,
+                    child: ButtonLabel(
+                      label,
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                  ),
                   const SizedBox(width: Space.m),
                   Expanded(
+                    flex: 3,
                     child: Text(
                       text,
                       textAlign: TextAlign.end,
+                      softWrap: false,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.titleMedium,

@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
-import 'craft.dart';
 import 'dial.dart';
 import 'number_picker.dart';
 import 'diary.dart';
@@ -364,13 +363,37 @@ class _ScheduleScreenState extends State<ScheduleScreen>
           ],
         ),
         Positioned(
+          left: Space.l,
           right: Space.l,
           bottom: Space.l,
-          child: FloatingActionButton.extended(
-            heroTag: 'new-session',
-            onPressed: _busy ? null : () => widget.onEdit(null),
-            icon: const Icon(Icons.add_rounded),
-            label: Text(context.textFor('Новое занятие', 'New session')),
+          child: LayoutBuilder(
+            builder: (context, constraints) => Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: FloatingActionButton.extended(
+                heroTag: 'new-session',
+                onPressed: _busy ? null : () => widget.onEdit(null),
+                // The extended FAB otherwise lays out its label at unlimited width.
+                extendedPadding: EdgeInsets.zero,
+                label: ConstrainedBox(
+                  constraints: constraints.loosen(),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: Space.l),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.add_rounded),
+                        const SizedBox(width: Space.s),
+                        Flexible(
+                          child: ButtonLabel(
+                            context.textFor('Новое занятие', 'New session'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       ],
@@ -461,6 +484,122 @@ class _SessionCard extends StatelessWidget {
   }
 }
 
+class _SessionPracticePicker extends StatefulWidget {
+  const _SessionPracticePicker({
+    required this.groups,
+    required this.sets,
+    required this.initialSet,
+    required this.audioButton,
+  });
+
+  final Map<String, List<Practice>> groups;
+  final Map<String, PracticeSet> sets;
+  final String? initialSet;
+  final Widget Function(Practice)? audioButton;
+
+  @override
+  State<_SessionPracticePicker> createState() => _SessionPracticePickerState();
+}
+
+class _SessionPracticePickerState extends State<_SessionPracticePicker> {
+  late String? _selected = widget.initialSet;
+
+  @override
+  Widget build(BuildContext context) {
+    final practices = widget.groups[_selected] ?? const <Practice>[];
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Space.l),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            PageHeading(context.textFor('Добавить практику', 'Add a practice')),
+            const SizedBox(height: Space.m),
+            if (widget.groups.length > 1) ...[
+              DropdownButtonFormField<String>(
+                initialValue: _selected,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: context.textFor('Набор практик', 'Practice set'),
+                  prefixIcon: const Center(
+                    widthFactor: 1,
+                    heightFactor: 1,
+                    child: DoodleIcon(Doodle.box, size: 24),
+                  ),
+                ),
+                icon: const DoodleIcon(Doodle.chevron, size: 20),
+                items: [
+                  for (final group in widget.groups.entries)
+                    DropdownMenuItem(
+                      value: group.key,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: ButtonLabel(
+                              widget.sets[group.key]?.name ??
+                                  context.textFor(
+                                    'Мои практики',
+                                    'My practices',
+                                  ),
+                            ),
+                          ),
+                          const SizedBox(width: Space.s),
+                          Text(
+                            '${group.value.length}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                          const SizedBox(width: Space.s),
+                        ],
+                      ),
+                    ),
+                ],
+                onChanged: (id) => setState(() => _selected = id),
+              ),
+              const SizedBox(height: Space.s),
+            ],
+            if (practices.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: Space.l),
+                child: Text(
+                  context.textFor(
+                    'Нет доступных практик для этого занятия.',
+                    'No practices available for this session.',
+                  ),
+                ),
+              )
+            else
+              Flexible(
+                child: ListView.builder(
+                  key: ValueKey(_selected),
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.only(bottom: Space.l),
+                  itemCount: practices.length,
+                  itemBuilder: (context, index) {
+                    final practice = practices[index];
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: PracticeMark(practice),
+                      title: Text(context.practiceTitle(practice)),
+                      trailing: widget.audioButton?.call(practice),
+                      subtitle: Text(
+                        practice.timed
+                            ? context.minutesText(10)
+                            : context.textFor('по готовности', 'until done'),
+                      ),
+                      onTap: () => Navigator.pop(context, practice),
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// What the editor returns: the saved set, its alarm, or that it was
 /// deleted; [start] when «Начать сейчас» was chosen.
 class SessionEdit {
@@ -478,6 +617,8 @@ class SessionEditor extends StatefulWidget {
     required this.session,
     required this.catalog,
     required this.store,
+    required this.sets,
+    this.audioButton,
     this.copy = false,
     this.settingsFor,
     super.key,
@@ -486,6 +627,8 @@ class SessionEditor extends StatefulWidget {
   final ScheduledSession? session;
   final Map<String, Practice> catalog;
   final DiaryStore store;
+  final Widget Function(Practice)? audioButton;
+  final Map<String, PracticeSet> sets;
 
   final TimerSettings Function(Practice)? settingsFor;
 
@@ -542,39 +685,29 @@ class _SessionEditorState extends State<SessionEditor> {
 
   Future<void> _addStep() async {
     final setId = _existing?.practice.setId ?? scheduleSetId;
-    final options = [
-      for (final practice in widget.catalog.values)
-        if (setId == scheduleSetId
-            ? practice.canBeSessionStep
-            : practice.setId == setId && practice.canBeStep)
-          practice,
-    ];
+    final groups = widget.catalog.values
+        .where(
+          (practice) => setId == scheduleSetId
+              ? practice.canBeSessionStep
+              : practice.setId == setId && practice.canBeStep,
+        )
+        .groupedBySet(widget.sets);
+    final lastSet = widget.catalog[_steps.lastOrNull?.step.practiceId]?.setId;
     final picked = await showModalBottomSheet<Practice>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
-      builder: (context) => SafeArea(
-        top: false,
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(Space.l, 0, Space.l, Space.l),
-          children: [
-            PageHeading(context.textFor('Добавить практику', 'Add a practice')),
-            const SizedBox(height: Space.s),
-            for (final practice in options)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: PracticeMark(practice),
-                title: Text(context.practiceTitle(practice)),
-                trailing: Text(
-                  practice.timed
-                      ? context.minutesText(10)
-                      : context.textFor('по готовности', 'until done'),
-                ),
-                onTap: () => Navigator.pop(context, practice),
-              ),
-          ],
+      builder: (context) => FractionallySizedBox(
+        // Keep the selector in place when switching to a shorter list.
+        heightFactor: groups.length > 1 ? .85 : null,
+        child: _SessionPracticePicker(
+          groups: groups,
+          audioButton: widget.audioButton,
+          sets: widget.sets,
+          initialSet: groups.containsKey(lastSet)
+              ? lastSet
+              : groups.keys.firstOrNull,
         ),
       ),
     );
@@ -633,7 +766,7 @@ class _SessionEditorState extends State<SessionEditor> {
     try {
       await const MethodChannel(
         'dev.sadhana.diary/sounds',
-      ).invokeMethod<void>('preview', {'id': _sound});
+      ).invokeMethod<void>('preview', {'id': _sound, 'alarm': true});
     } on PlatformException {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -751,7 +884,9 @@ class _SessionEditorState extends State<SessionEditor> {
           ),
           catalog: widget.catalog,
           store: widget.store,
+          sets: widget.sets,
           copy: true,
+          audioButton: widget.audioButton,
           settingsFor: widget.settingsFor,
         ),
       ),
@@ -1268,7 +1403,7 @@ class _DialogChoice extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: Space.xs),
       child: Row(
         children: [
-          Expanded(child: Text(label)),
+          Expanded(child: ButtonLabel(label)),
           if (selected) Icon(Icons.check_rounded, color: colors.accentInk),
         ],
       ),

@@ -185,15 +185,15 @@ class _ProgressScreenState extends State<ProgressScreen> {
             segments: [
               ButtonSegment(
                 value: 7,
-                label: _OneLine(context.textFor('7 дней', '7 days')),
+                label: ButtonLabel(context.textFor('7 дней', '7 days')),
               ),
               ButtonSegment(
                 value: 30,
-                label: _OneLine(context.textFor('30 дней', '30 days')),
+                label: ButtonLabel(context.textFor('30 дней', '30 days')),
               ),
               ButtonSegment(
                 value: 0,
-                label: _OneLine(context.textFor('Всё время', 'All time')),
+                label: ButtonLabel(context.textFor('Всё время', 'All time')),
               ),
             ],
             selected: {?preset},
@@ -452,17 +452,4 @@ class PointsChartPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(PointsChartPainter oldDelegate) => true;
-}
-
-/// A segment label that shrinks rather than wraps on a narrow screen.
-class _OneLine extends StatelessWidget {
-  const _OneLine(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => FittedBox(
-    fit: BoxFit.scaleDown,
-    child: Text(text, maxLines: 1, softWrap: false),
-  );
 }

@@ -46,6 +46,120 @@ void main() {
     },
   );
 
+  testWidgets('Today expands one active set and keeps its header in view', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const database = MethodChannel('dev.sadhana.diary/database');
+    const timer = MethodChannel('dev.sadhana.diary/timer');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    String? lastPracticeSet;
+    final evening = [
+      for (var i = 1; i <= 12; i++)
+        Practice(
+          'p$i',
+          'Практика $i',
+          'Practice $i',
+          setId: 'evening',
+          timed: true,
+        ),
+    ];
+    messenger.setMockMethodCallHandler(timer, (_) async => null);
+    messenger.setMockMethodCallHandler(database, (call) async {
+      switch (call.method) {
+        case 'setLastPracticeSet':
+          lastPracticeSet = call.arguments['id'] as String;
+          return null;
+        case 'preferences':
+          return {
+            'language': 'en',
+            'lastPracticeSet': lastPracticeSet,
+            'active': [
+              for (final p in [...practices, ...evening]) p.id,
+            ],
+            'sets': [
+              {'id': 'evening', 'name': 'Evening set'},
+              {'id': 'unused', 'name': 'Unused set'},
+            ],
+            'catalog': [for (final p in evening) p.toMap()],
+          };
+        case 'progress':
+          return {
+            'schedules': {},
+            'entries': [
+              for (final id in [1, 2])
+                {
+                  'id': id,
+                  'practice_id': 'p1',
+                  'day': call.arguments['through'],
+                  'saved_at': 0,
+                  'offset_minutes': 0,
+                  'rating': 5,
+                },
+            ],
+          };
+        case 'practiceAlarms':
+          return [];
+      }
+      fail('Unexpected database call: ${call.method}');
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(database, null);
+      messenger.setMockMethodCallHandler(timer, null);
+    });
+
+    await tester.pumpWidget(const SadhanaApp());
+    await tester.pumpAndSettle();
+    expect(find.text('Guru Sakash'), findsOneWidget);
+    expect(find.text('Practice 1'), findsNothing);
+    expect(find.text('Unused set'), findsNothing);
+    expect(find.text('1/12'), findsOneWidget);
+
+    Future<void> tap(String title) async {
+      final target = find.text(title);
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('Evening set');
+    expect(find.text('Evening set').hitTestable(), findsOneWidget);
+    expect(find.text('Practice 1').hitTestable(), findsOneWidget);
+    expect(find.text('Guru Sakash'), findsNothing);
+    await tap('Practices');
+    expect(find.text('Evening set'), findsNothing);
+    await tap('Practices');
+    expect(find.text('Practice 1'), findsOneWidget);
+    await tap('Evening set');
+    expect(find.text('Practice 1'), findsNothing);
+    expect(find.text('Guru Sakash'), findsNothing);
+    expect(lastPracticeSet, 'evening');
+
+    Future<void> restart() async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(const SadhanaApp());
+      await tester.pumpAndSettle();
+    }
+
+    await restart();
+    expect(find.text('Practice 1'), findsOneWidget);
+    expect(find.text('Guru Sakash'), findsNothing);
+    await tap('My practices');
+    expect(lastPracticeSet, defaultSetId);
+    await restart();
+    expect(find.text('Guru Sakash'), findsOneWidget);
+    expect(find.text('Practice 1'), findsNothing);
+
+    lastPracticeSet = 'deleted';
+    await restart();
+    expect(find.text('Guru Sakash'), findsOneWidget);
+    expect(find.text('Practice 1'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('catalog selection and editing entries for today and yesterday', (
     tester,
   ) async {
@@ -147,6 +261,9 @@ void main() {
     expect(active, ['guru_sakash']);
     await tap(find.byType(BackButton));
     await tap(find.byType(BackButton));
+    await tap(find.text('Guru Sakash'));
+    await tap(find.text('Not logged yet'));
+    expect(find.text('No entries yet'), findsNothing);
     await tap(find.byTooltip('Practice entries'));
     expect(find.text('No entries yet'), findsOneWidget);
     await tap(find.byType(BackButton));
@@ -264,6 +381,45 @@ void main() {
   });
 
   testWidgets(
+    'Cancel next to Save discards a completed practice without writing',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 680);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const database = MethodChannel('dev.sadhana.diary/database');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final writes = <MethodCall>[];
+      messenger.setMockMethodCallHandler(database, (call) async {
+        writes.add(call);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(database, null));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: diaryTheme(Brightness.light),
+          home: const Scaffold(body: Text('Today')),
+        ),
+      );
+      final result = editEntry(
+        tester.element(find.text('Today')),
+        const DiaryStore(),
+        practicesById['lesson_4']!,
+        measuredMinutes: 12,
+      );
+      await tester.pumpAndSettle();
+      final cancel = find.widgetWithText(OutlinedButton, 'Cancel');
+      final save = find.widgetWithText(FilledButton, 'Save');
+      expect(tester.getCenter(cancel).dy, tester.getCenter(save).dy);
+      expect(tester.getCenter(cancel).dx, lessThan(tester.getCenter(save).dx));
+      await tester.tap(cancel);
+      await tester.pumpAndSettle();
+      expect(await result, isFalse);
+      expect(writes, isEmpty);
+      expect(find.text('Today'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'restores running practice and lets the user correct rounded minutes',
     (tester) async {
       const database = MethodChannel('dev.sadhana.diary/database');
@@ -337,7 +493,7 @@ void main() {
               as int;
       expect(minutes(), 181);
       await pickNumber(tester, 'Duration', {'whole-2': 2}, commit: false);
-      await tester.tap(find.text('Cancel'));
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
       await tester.pumpAndSettle();
       expect(minutes(), 181);
       await pickNumber(tester, 'Duration', {'whole-2': 2, 'whole-1': 5});

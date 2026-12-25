@@ -155,6 +155,7 @@ internal class DiaryBackup(private val database: DiaryDatabase) {
 
     private fun validSetting(key: String, value: String): Boolean = when {
         key == "language" -> value == "ru" || value == "en"
+        key == "last_practice_set" -> value.isNotBlank() && value != SCHEDULE_SET
         key == "timer_focus" -> value == "minutes" || value == "seconds"
         key == "theme" -> value == "system" || value == "light" || value == "dark"
         key == "interval" -> value.toLongOrNull()?.let { it > 0 } == true

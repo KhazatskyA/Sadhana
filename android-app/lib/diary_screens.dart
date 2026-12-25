@@ -14,6 +14,7 @@ import 'points_settings.dart';
 class PracticeSetScreen extends StatefulWidget {
   const PracticeSetScreen({
     required this.initial,
+    required this.audioButton,
     required this.settingsFor,
     required this.sets,
     required this.set,
@@ -31,6 +32,7 @@ class PracticeSetScreen extends StatefulWidget {
   final Map<String, PracticeSet> sets;
   final PracticeSet set;
   final Set<String> initial;
+  final Widget Function(Practice) audioButton;
   final TimerSettings Function(Practice) settingsFor;
   final Future<void> Function(String, bool) onChange;
   final Future<Practice> Function(Practice) onPracticeSaved;
@@ -58,6 +60,7 @@ class _PracticeSetScreenState extends State<PracticeSetScreen> {
       MaterialPageRoute(
         builder: (_) => PracticeEditor(
           catalog: _current,
+          audioButton: widget.audioButton,
           settingsFor: widget.settingsFor,
           setId: widget.set.id,
           sets: widget.sets,
@@ -207,11 +210,7 @@ class _PracticeSetScreenState extends State<PracticeSetScreen> {
                         }
                       },
                       icon: const Icon(Icons.open_in_new, size: 18),
-                      label: Text(
-                        widget.set.url,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                      label: Text(widget.set.url),
                     ),
                   Text(
                     visible.isEmpty
@@ -268,7 +267,7 @@ class _PracticeSetScreenState extends State<PracticeSetScreen> {
                   ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(
-                      64,
+                      Space.s,
                       0,
                       Space.xs,
                       Space.xs,
@@ -306,6 +305,7 @@ class _PracticeSetScreenState extends State<PracticeSetScreen> {
                             ],
                           ),
                         ),
+                        if (!practice.isComposite) widget.audioButton(practice),
                         IconButton(
                           tooltip: context.textFor(
                             'Удалить практику',
@@ -340,6 +340,9 @@ class TodayScreen extends StatelessWidget {
     required this.entries,
     required this.regularity,
     required this.active,
+    required this.sets,
+    required this.expandedSet,
+    required this.onExpandSet,
     required this.catalog,
     required this.onCatalog,
     required this.onNew,
@@ -363,6 +366,9 @@ class TodayScreen extends StatelessWidget {
   final int points;
   final Map<String, int> regularity;
   final Set<String> active;
+  final Map<String, PracticeSet> sets;
+  final String? expandedSet;
+  final ValueChanged<String?> onExpandSet;
   final Map<String, Practice> catalog;
   final VoidCallback onCatalog;
   final ValueChanged<Practice> onNew;
@@ -395,6 +401,10 @@ class TodayScreen extends StatelessWidget {
               active.contains(practice.id),
         )
         .toList();
+    final groups = enabled.groupedBySet(sets);
+    final openSet = expandedSet == null || groups.containsKey(expandedSet)
+        ? expandedSet
+        : groups.keys.firstOrNull;
     final byPractice = <String, List<DiaryEntry>>{};
     for (final entry in entries) {
       (byPractice[entry.practiceId] ??= []).add(entry);
@@ -512,21 +522,38 @@ class TodayScreen extends StatelessWidget {
                   ),
                 ),
               ),
-            for (final practice in enabled)
-              Padding(
-                padding: const EdgeInsets.only(bottom: Space.s),
-                child: _PracticeRow(
-                  practice: practice,
-                  entries: byPractice[practice.id] ?? const [],
-                  isYesterday: isYesterday,
-                  regularity: regularity[practice.id],
-                  onEntries: () => onPracticeEntries(practice),
-                  onTimer: !isYesterday && practice.timed
-                      ? () => onTimer(practice)
-                      : null,
-                  onNew: () => onNew(practice),
+            for (final group in groups.entries) ...[
+              if (groups.length > 1)
+                _PracticeSetHeader(
+                  key: ValueKey(group.key),
+                  name:
+                      sets[group.key]?.name ??
+                      context.textFor('Мои практики', 'My practices'),
+                  done: group.value
+                      .where((p) => byPractice.containsKey(p.id))
+                      .length,
+                  total: group.value.length,
+                  expanded: group.key == openSet,
+                  onToggle: () =>
+                      onExpandSet(group.key == openSet ? null : group.key),
                 ),
-              ),
+              if (groups.length == 1 || group.key == openSet)
+                for (final practice in group.value)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: Space.s),
+                    child: _PracticeRow(
+                      practice: practice,
+                      entries: byPractice[practice.id] ?? const [],
+                      isYesterday: isYesterday,
+                      regularity: regularity[practice.id],
+                      onEntries: () => onPracticeEntries(practice),
+                      onTimer: !isYesterday && practice.timed
+                          ? () => onTimer(practice)
+                          : null,
+                      onNew: () => onNew(practice),
+                    ),
+                  ),
+            ],
           ],
         ),
         section(
@@ -653,22 +680,16 @@ class _FoldSection extends StatelessWidget {
                   children: [
                     Flexible(
                       flex: 6,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: AlignmentDirectional.centerStart,
-                        child: Semantics(
-                          header: true,
-                          child: Text(
-                            title,
-                            maxLines: 1,
-                            softWrap: false,
-                            style: TextStyle(
-                              fontFamily: handFont,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 30,
-                              height: 1.1,
-                              color: colors.onSurface,
-                            ),
+                      child: Semantics(
+                        header: true,
+                        child: ButtonLabel(
+                          title,
+                          style: TextStyle(
+                            fontFamily: handFont,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 30,
+                            height: 1.1,
+                            color: colors.onSurface,
                           ),
                         ),
                       ),
@@ -712,6 +733,77 @@ class _FoldSection extends StatelessWidget {
   }
 }
 
+class _PracticeSetHeader extends StatelessWidget {
+  const _PracticeSetHeader({
+    required this.name,
+    required this.done,
+    required this.total,
+    required this.expanded,
+    required this.onToggle,
+    super.key,
+  });
+
+  final String name;
+  final int done;
+  final int total;
+  final bool expanded;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final ink = expanded ? colors.accentInk : colors.onSurfaceVariant;
+    return Semantics(
+      button: true,
+      expanded: expanded,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(cardRadius),
+        onTap: () {
+          onToggle();
+          if (expanded) return;
+          // Closing a long set above can move this heading off screen.
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (context.mounted) {
+              Scrollable.ensureVisible(
+                context,
+                alignmentPolicy:
+                    ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+              );
+            }
+          });
+        },
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Row(
+            children: [
+              DoodleIcon(Doodle.box, color: ink, size: 22),
+              const SizedBox(width: Space.s),
+              Expanded(
+                child: ButtonLabel(
+                  name,
+                  style: theme.textTheme.titleMedium?.copyWith(color: ink),
+                ),
+              ),
+              const SizedBox(width: Space.s),
+              Text(
+                '$done/$total',
+                style: theme.textTheme.bodyMedium?.copyWith(color: ink),
+              ),
+              const SizedBox(width: Space.s),
+              AnimatedRotation(
+                turns: expanded ? 0.5 : 0,
+                duration: const Duration(milliseconds: 200),
+                child: DoodleIcon(Doodle.chevron, color: ink, size: 20),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// A session on today's schedule: its time in a ring, its name and one
 /// line of state; a ▶ while it is still to be done.
 class _SessionRow extends StatelessWidget {
@@ -736,6 +828,11 @@ class _SessionRow extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final done = entries.isNotEmpty;
+    final timeRing = TimeRing(
+      minute: session.minute,
+      done: done,
+      due: due && !done,
+    );
     final planned = session.practice.totalSeconds ~/ 60;
     final spent = entries.fold(0, (sum, e) => sum + (e.durationMinutes ?? 0));
     final status = done
@@ -758,7 +855,7 @@ class _SessionRow extends StatelessWidget {
     return Sheet(
       padding: EdgeInsets.zero,
       child: InkWell(
-        onTap: done ? onEntries : onOpen,
+        onTap: done ? null : onOpen,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(
             Space.m,
@@ -768,7 +865,15 @@ class _SessionRow extends StatelessWidget {
           ),
           child: Row(
             children: [
-              TimeRing(minute: session.minute, done: done, due: due && !done),
+              if (done)
+                IconButton(
+                  tooltip: context.textFor('Записи занятия', 'Session entries'),
+                  padding: EdgeInsets.zero,
+                  onPressed: onEntries,
+                  icon: timeRing,
+                )
+              else
+                timeRing,
               const SizedBox(width: Space.m),
               Expanded(
                 child: Column(
@@ -956,77 +1061,66 @@ class _PracticeRow extends StatelessWidget {
               '${context.number(quantity)} $unit',
           ].join(' · ');
     return Sheet(
-      padding: EdgeInsets.zero,
-      child: InkWell(
-        onTap: onEntries,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-            Space.m,
-            Space.m,
-            Space.s,
-            Space.m,
+      padding: const EdgeInsets.fromLTRB(Space.m, Space.m, Space.s, Space.m),
+      child: Row(
+        children: [
+          InkWell(
+            customBorder: const CircleBorder(),
+            onTap: onEntries,
+            child: _PracticeStatus(
+              practice: practice,
+              count: count,
+              isYesterday: isYesterday,
+              regularity: regularity,
+            ),
           ),
-          child: Row(
-            children: [
-              _PracticeStatus(
-                practice: practice,
-                count: count,
-                isYesterday: isYesterday,
-                regularity: regularity,
-              ),
-              const SizedBox(width: Space.m),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: AlignmentDirectional.centerStart,
-                      child: Text(
-                        context.practiceTitle(practice),
-                        maxLines: 1,
-                        softWrap: false,
-                        style: theme.textTheme.titleMedium,
-                      ),
+          const SizedBox(width: Space.m),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    context.practiceTitle(practice),
+                    maxLines: 1,
+                    softWrap: false,
+                    style: theme.textTheme.titleMedium,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                // One line on every screen: a narrow one shrinks it
+                // rather than wrapping or cutting it.
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    status,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: count == 0
+                          ? colors.onSurfaceVariant
+                          : colors.accentInk,
                     ),
-                    const SizedBox(height: 2),
-                    // One line on every screen: a narrow one shrinks it
-                    // rather than wrapping or cutting it.
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: AlignmentDirectional.centerStart,
-                      child: Text(
-                        status,
-                        maxLines: 1,
-                        softWrap: false,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: count == 0
-                              ? colors.onSurfaceVariant
-                              : colors.accentInk,
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
-              if (onTimer case final onTimer?)
-                IconButton(
-                  tooltip: context.textFor('Открыть таймер', 'Open timer'),
-                  onPressed: onTimer,
-                  icon: const Icon(Icons.play_arrow_rounded),
-                ),
-              IconButton.filled(
-                tooltip: context.textFor('Добавить выполнение', 'Log practice'),
-                style: IconButton.styleFrom(
-                  backgroundColor: colors.primary,
-                  foregroundColor: colors.onPrimary,
-                ),
-                onPressed: onNew,
-                icon: const Icon(Icons.add_rounded),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
+          if (onTimer case final onTimer?)
+            IconButton.filled(
+              tooltip: context.textFor('Открыть таймер', 'Open timer'),
+              onPressed: onTimer,
+              icon: const Icon(Icons.play_arrow_rounded),
+            ),
+          IconButton.filled(
+            tooltip: context.textFor('Добавить выполнение', 'Log practice'),
+            onPressed: onNew,
+            icon: const Icon(Icons.add_rounded),
+          ),
+        ],
       ),
     );
   }
@@ -1066,7 +1160,7 @@ class _PracticeStatus extends StatelessWidget {
               'Practice entries\nRegularity coefficient — $value',
             ),
       child: Semantics(
-        container: true,
+        button: true,
         label: isYesterday
             ? context.textFor(
                 'Выполнений вчера — $count',

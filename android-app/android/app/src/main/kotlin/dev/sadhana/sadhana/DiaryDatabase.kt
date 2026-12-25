@@ -80,6 +80,7 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
             "active" to active,
             "language" to settings["language"],
             "timerFocus" to settings["timer_focus"],
+            "lastPracticeSet" to settings["last_practice_set"],
             "theme" to settings["theme"],
             "interval" to (settings["interval"]?.toLongOrNull()
                 ?.takeIf { it in 1..IntervalTickWave.MAX_INTERVAL_SECONDS } ?: 30L),
@@ -345,6 +346,11 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
         val db = writableDatabase
         db.beginTransaction()
         try {
+            // Manual edits to the plan and the diary must commit together.
+            call.argument<Map<String, Any?>>("updatedPlan")?.let { plan ->
+                require(plan["id"] == parent)
+                savePractice(MethodCall("savePractice", plan))
+            }
             val members = requireNotNull(readPractice(parent, requireNotNull(setting("practice:$parent")))).memberIds()
             require(entries.isNotEmpty() && entries.size <= members.size)
             // Entries sort by descending timestamp and id. Keep steps in plan order.

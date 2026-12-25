@@ -2,6 +2,7 @@ package dev.sadhana.sadhana
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -9,7 +10,6 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import android.widget.Toast
-import java.util.Locale
 
 /** Play the user's finish sound first. A missing voice must never stall the timer. */
 internal class PracticeAnnouncement(private val context: Context) {
@@ -35,26 +35,30 @@ internal class PracticeAnnouncement(private val context: Context) {
         }
     }
 
+    fun preview(russian: Boolean) {
+        close()
+        finished = {}
+        handler.postDelayed({ complete() }, 15_000L)
+        speak(russian, if (russian) "Начинаем практику." else "Starting the practice.")
+    }
+
     private fun speak(russian: Boolean, message: String) {
         if (finished == null) return
+        val settings = TimerSoundSettings(context)
+        val volume = settings.gain(SoundLevel.VOICE)
+        if (volume == 0f) return complete()
         try {
             speech = TextToSpeech(context) { status ->
                 handler.post {
                     val engine = speech ?: return@post
                     try {
-                        val locale = if (russian) Locale.forLanguageTag("ru-RU") else Locale.US
-                        if (status != TextToSpeech.SUCCESS || engine.setLanguage(locale) < 0) {
+                        val selected = settings.voice(russian)
+                        val voices = if (status == TextToSpeech.SUCCESS) offlineVoices(engine, russian)
+                            else emptyList()
+                        val ordered = voices.sortedByDescending { it.name == selected }
+                        if (ordered.none { engine.setVoice(it) == TextToSpeech.SUCCESS }) {
                             unavailable(russian)
                             return@post
-                        }
-                        if (engine.voice?.isNetworkConnectionRequired != false) {
-                            val offline = engine.voices?.firstOrNull {
-                                it.locale.language == locale.language && !it.isNetworkConnectionRequired
-                            }
-                            if (offline == null || engine.setVoice(offline) != TextToSpeech.SUCCESS) {
-                                unavailable(russian)
-                                return@post
-                            }
                         }
                         engine.setAudioAttributes(AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_ALARM)
@@ -65,7 +69,8 @@ internal class PracticeAnnouncement(private val context: Context) {
                             @Deprecated("Android TTS callback")
                             override fun onError(id: String) { handler.post { unavailable(russian) } }
                         })
-                        if (engine.speak(message, TextToSpeech.QUEUE_FLUSH, null, "step") == TextToSpeech.ERROR) {
+                        val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume) }
+                        if (engine.speak(message, TextToSpeech.QUEUE_FLUSH, params, "step") == TextToSpeech.ERROR) {
                             unavailable(russian)
                         }
                     } catch (error: RuntimeException) {
@@ -98,6 +103,7 @@ internal class PracticeAnnouncement(private val context: Context) {
         finished = null
         handler.removeCallbacksAndMessages(null)
         bell.close()
+        speech?.stop()
         speech?.shutdown()
         speech = null
         if (lock.isHeld) lock.release()

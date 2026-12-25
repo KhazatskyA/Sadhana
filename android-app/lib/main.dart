@@ -109,7 +109,7 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
   DiaryTab _tab = DiaryTab.today;
   late final Set<String> _active = {...widget.preferences.active};
   late final _timerSettings = {...widget.preferences.timerSettings};
-  late final _audioFiles = {...widget.preferences.audioFiles};
+  late final _audioFiles = ValueNotifier(widget.preferences.audioFiles);
   late final _formulas = {...widget.preferences.formulas};
   late TimerFocus _timerFocus = widget.preferences.timerFocus;
   late final _catalog = {...widget.preferences.catalog};
@@ -122,6 +122,7 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
 
   /// «Записи за сегодня» start folded on every launch.
   final Set<TodaySection> _folded = {TodaySection.entries};
+  late String? _expandedPracticeSet = widget.preferences.lastPracticeSet;
   Timer? _dateCheck;
   int _alarmOpens = 0;
   bool _timerMayBeDetached = false;
@@ -281,6 +282,7 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
   @override
   void dispose() {
     _dateCheck?.cancel();
+    _audioFiles.dispose();
     PracticeAlarmStore.navigation.setMethodCallHandler(null);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -313,6 +315,17 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
     _clock = TimeOfDay.now();
     _progress = widget.store.progress(_day);
   });
+
+  Future<void> _expandPracticeSet(String? id) async {
+    setState(() => _expandedPracticeSet = id);
+    // Folding the set only affects this session. Keep the last opened one.
+    if (id == null) return;
+    try {
+      await widget.store.setLastPracticeSet(id);
+    } on PlatformException catch (error) {
+      if (mounted) showStorageError(context, error);
+    }
+  }
 
   Future<void> _setLanguage(String language) async {
     try {
@@ -357,6 +370,27 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
       _timerSettings[practice.id] ??
       widget.preferences.defaultTimerSettings(practice);
 
+  void _updateAudio(String id, List<String> names) {
+    if (!mounted) return;
+    final files = {..._audioFiles.value};
+    if (names.isEmpty) {
+      files.remove(id);
+    } else {
+      files[id] = names;
+    }
+    _audioFiles.value = files;
+  }
+
+  Widget _audioButton(Practice practice) => ValueListenableBuilder(
+    valueListenable: _audioFiles,
+    builder: (context, files, _) => PracticeAudioButton(
+      store: widget.store,
+      practice: practice,
+      names: files[practice.id] ?? const [],
+      onChanged: (names) => _updateAudio(practice.id, names),
+    ),
+  );
+
   Future<void> _showCatalog() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
@@ -380,6 +414,7 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
           },
           detail: (set) => PracticeSetScreen(
             initial: _active,
+            audioButton: _audioButton,
             settingsFor: _settingsFor,
             sets: _sets,
             set: set,
@@ -439,6 +474,8 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
       MaterialPageRoute(
         builder: (_) => SessionEditor(
           session: session,
+          audioButton: _audioButton,
+          sets: _sets,
           settingsFor: _settingsFor,
           catalog: _catalog,
           store: widget.store,
@@ -577,14 +614,8 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
               onFocusChanged: (focus) => _timerFocus = focus,
               onSettingsChanged: (settings) =>
                   _timerSettings[practice.id] = settings,
-              audioNames: _audioFiles[practice.id] ?? const [],
-              onAudioChanged: (names) {
-                if (names.isEmpty) {
-                  _audioFiles.remove(practice.id);
-                } else {
-                  _audioFiles[practice.id] = names;
-                }
-              },
+              audioNames: _audioFiles.value[practice.id] ?? const [],
+              onAudioChanged: (names) => _updateAudio(practice.id, names),
             ),
           ),
         );
@@ -732,6 +763,9 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
                     : progress.regularity.current,
                 active: _active,
                 catalog: _catalog,
+                sets: _sets,
+                expandedSet: _expandedPracticeSet,
+                onExpandSet: _expandPracticeSet,
                 onCatalog: _showCatalog,
                 onNew: (practice) =>
                     _newEntry(practice, day: isYesterday ? day : null),

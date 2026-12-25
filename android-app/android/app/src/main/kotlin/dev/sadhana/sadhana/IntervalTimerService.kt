@@ -159,7 +159,9 @@ class IntervalTimerService : Service() {
             stopSelf()
             return
         }
-        playback = IntervalTickAudio(stepStart, intervalSeconds, tickSamples) { failed, error ->
+        val volume = TimerSoundSettings(this).gain(SoundLevel.TICK)
+        if (volume == 0f) return
+        playback = IntervalTickAudio(stepStart, intervalSeconds, tickSamples, volume) { failed, error ->
             handler.post {
                 if (playback === failed) {
                     Log.w(TAG, "Recreating the interval audio stream", error)

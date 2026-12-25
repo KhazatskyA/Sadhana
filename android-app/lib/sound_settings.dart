@@ -33,7 +33,11 @@ class SoundSettingsScreen extends StatefulWidget {
 
 class _SoundSettingsScreenState extends State<SoundSettingsScreen> {
   static const _channel = MethodChannel('dev.sadhana.diary/sounds');
-  late Future<Map<String, String>?> _selections = _load();
+  late Future<Map<String, String>?> _selections;
+  late Future<List<Map>?> _voices;
+  bool? _russian;
+  late Map<String, int> _volumes;
+  String? _voice;
   late final AppLifecycleListener _lifecycle;
   bool _saving = false;
   bool _previewStarted = false;
@@ -42,13 +46,46 @@ class _SoundSettingsScreenState extends State<SoundSettingsScreen> {
   /// it cannot be read.
   bool? _interfaceSounds;
 
-  Future<Map<String, String>?> _load() =>
-      _channel.invokeMapMethod<String, String>('selections');
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_russian == context.russian) return;
+    _russian = context.russian;
+    _selections = _load();
+    _voices = _loadVoices();
+  }
+
+  Future<List<Map>?> _loadVoices() async {
+    try {
+      return await _channel.invokeListMethod<Map>('voices', {
+        'russian': _russian,
+      });
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  Future<Map<String, String>?> _load() async {
+    final settings = await _channel.invokeMapMethod<String, Object?>(
+      'selections',
+      {'russian': _russian},
+    );
+    if (settings == null) return null;
+    _volumes = Map<String, int>.from(settings['volumes'] as Map);
+    _voice = settings['voice'] as String?;
+    return {
+      'finish': settings['finish'] as String,
+      'tick': settings['tick'] as String,
+    };
+  }
 
   @override
   void initState() {
     super.initState();
-    _lifecycle = AppLifecycleListener(onPause: _stopPreview);
+    _lifecycle = AppLifecycleListener(
+      onPause: _stopPreview,
+      onResume: () => setState(() => _voices = _loadVoices()),
+    );
     UiSounds.enabled().then((on) {
       if (mounted) setState(() => _interfaceSounds = on);
     }, onError: (Object _) {});
@@ -91,10 +128,19 @@ class _SoundSettingsScreenState extends State<SoundSettingsScreen> {
     }
   }
 
-  Future<void> _preview(String id) async {
+  Future<void> _preview(String? id, {bool alarm = false}) async {
     _previewStarted = true;
     try {
-      await _channel.invokeMethod<void>('preview', {'id': id});
+      if (id == null) {
+        await _channel.invokeMethod<void>('previewVoice', {
+          'russian': _russian,
+        });
+      } else {
+        await _channel.invokeMethod<void>('preview', {
+          'id': id,
+          if (alarm) 'alarm': true,
+        });
+      }
     } on PlatformException {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -120,6 +166,167 @@ class _SoundSettingsScreenState extends State<SoundSettingsScreen> {
           .onError<PlatformException>((_, _) {}),
     );
   }
+
+  Future<void> _setVolume(String kind, int percent) async {
+    try {
+      await _channel.invokeMethod<void>('setVolume', {
+        'kind': kind,
+        'percent': percent,
+      });
+    } on PlatformException catch (error) {
+      if (!mounted) return;
+      setState(() => _selections = _load());
+      showStorageError(context, error);
+    }
+  }
+
+  Future<void> _setVoice(String? name) async {
+    if (name == null) return;
+    final selected = name.isEmpty ? null : name;
+    try {
+      await _channel.invokeMethod<void>('setVoice', {
+        'russian': _russian,
+        'name': selected,
+      });
+      if (mounted) setState(() => _voice = selected);
+    } on PlatformException catch (error) {
+      if (mounted) showStorageError(context, error);
+    }
+  }
+
+  Widget _volume(String kind, String title, VoidCallback preview) {
+    final percent = _volumes[kind]!;
+    final max = kind == 'alarm' ? 200 : 100;
+    return Column(
+      children: [
+        Row(
+          children: [
+            Expanded(child: Text(title)),
+            Text('$percent%'),
+            IconButton(
+              tooltip: context.textFor(
+                'Прослушать — $title',
+                'Preview — $title',
+              ),
+              onPressed: percent == 0 ? null : preview,
+              color: Theme.of(context).colorScheme.accentInk,
+              icon: const Icon(Icons.play_circle_outline_rounded),
+            ),
+          ],
+        ),
+        Semantics(
+          label: title,
+          child: Slider(
+            key: ValueKey('volume-$kind'),
+            max: max.toDouble(),
+            value: percent.toDouble(),
+            semanticFormatterCallback: (value) => '${value.round()}%',
+            onChanged: (value) =>
+                setState(() => _volumes[kind] = value.round()),
+            onChangeEnd: (value) => _setVolume(kind, value.round()),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _voicePicker() => FutureBuilder(
+    future: _voices,
+    builder: (context, snapshot) {
+      if (snapshot.connectionState == ConnectionState.waiting) {
+        return const LinearProgressIndicator();
+      }
+      final voices = snapshot.data;
+      if (voices == null) {
+        return TextButton(
+          onPressed: () => setState(() => _voices = _loadVoices()),
+          child: Text(
+            context.textFor('Обновить список голосов', 'Reload voices'),
+          ),
+        );
+      }
+      if (voices.isEmpty) {
+        return Text(
+          context.textFor(
+            'Установите русский офлайн-голос в настройках синтеза речи Android.',
+            'Install an offline English voice in Android text-to-speech settings.',
+          ),
+        );
+      }
+      final selected = voices.any((v) => v['name'] == _voice) ? _voice! : '';
+      return DropdownButton<String>(
+        isExpanded: true,
+        value: selected,
+        onChanged: _setVoice,
+        items: [
+          DropdownMenuItem(
+            value: '',
+            child: ButtonLabel(
+              context.textFor(
+                'Авто · мужской, если доступен',
+                'Auto · prefer a male voice',
+              ),
+            ),
+          ),
+          for (final voice in voices)
+            DropdownMenuItem(
+              value: voice['name'] as String,
+              child: ButtonLabel(
+                voice['male'] == true
+                    ? context.textFor(
+                        'Мужской · ${voice['name']}',
+                        'Male · ${voice['name']}',
+                      )
+                    : voice['name'] as String,
+              ),
+            ),
+        ],
+      );
+    },
+  );
+
+  Widget _levels(Map<String, String> selections) => QuietTaps(
+    child: Sheet(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            context.textFor('Громкость', 'Volume'),
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          _volume(
+            'finish',
+            context.textFor('Окончание практики', 'Practice completion'),
+            () => _preview(selections['finish']!),
+          ),
+          _volume(
+            'alarm',
+            context.textFor('Будильник в расписании', 'Schedule alarm'),
+            () => _preview('gong', alarm: true),
+          ),
+          Text(
+            context.textFor(
+              'Для примера звучит гонг. Мелодию каждого будильника можно выбрать в расписании.',
+              'Preview uses the gong. Choose each alarm sound in Schedule.',
+            ),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: Space.s),
+          _volume(
+            'tick',
+            context.textFor('Тики', 'Ticks'),
+            () => _preview(selections['tick']!),
+          ),
+          _volume(
+            'voice',
+            context.textFor('Голос', 'Voice'),
+            () => _preview(null),
+          ),
+          _voicePicker(),
+        ],
+      ),
+    ),
+  );
 
   // Picking and previewing a sound make no click over the sound itself.
   Widget _section({
@@ -221,60 +428,65 @@ class _SoundSettingsScreenState extends State<SoundSettingsScreen> {
             );
           }
           final interfaceSounds = _interfaceSounds;
-          return ListView(
+          return SingleChildScrollView(
             padding: Space.page,
-            children: [
-              if (interfaceSounds != null) ...[
-                Sheet(
-                  padding: const EdgeInsets.symmetric(vertical: Space.xs),
-                  child: SwitchListTile(
-                    secondary: DoodleIcon(
-                      Doodle.pencil,
-                      size: 26,
-                      color: Theme.of(context).colorScheme.accentInk,
-                    ),
-                    title: Text(
-                      context.textFor('Звуки интерфейса', 'Interface sounds'),
-                    ),
-                    subtitle: Text(
-                      context.textFor(
-                        'Нажатия, отметки, сохранение и удаление. '
-                            'Звуки таймера ниже не выключаются.',
-                        'Taps, check marks, saving and deleting. '
-                            'Timer sounds below stay on.',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _levels(selections),
+                const SizedBox(height: Space.m),
+                if (interfaceSounds != null) ...[
+                  Sheet(
+                    padding: const EdgeInsets.symmetric(vertical: Space.xs),
+                    child: SwitchListTile(
+                      secondary: DoodleIcon(
+                        Doodle.pencil,
+                        size: 26,
+                        color: Theme.of(context).colorScheme.accentInk,
                       ),
+                      title: Text(
+                        context.textFor('Звуки интерфейса', 'Interface sounds'),
+                      ),
+                      subtitle: Text(
+                        context.textFor(
+                          'Нажатия, отметки, сохранение и удаление. '
+                              'На сигналы и голос не влияет.',
+                          'Taps, check marks, saving and deleting. '
+                              'Does not affect signals or voice.',
+                        ),
+                      ),
+                      value: interfaceSounds,
+                      onChanged: _setInterfaceSounds,
                     ),
-                    value: interfaceSounds,
-                    onChanged: _setInterfaceSounds,
                   ),
+                  const SizedBox(height: Space.m),
+                ],
+                _section(
+                  title: context.textFor(
+                    'Звук окончания практики',
+                    'Practice completion sound',
+                  ),
+                  detail: context.textFor(
+                    'Звучит в заданное время, если включён «Сигнал пробуждения».',
+                    'Plays at the set time when the wake-up alarm is enabled.',
+                  ),
+                  kind: 'finish',
+                  sounds: practiceFinishSounds,
+                  selections: selections,
                 ),
                 const SizedBox(height: Space.m),
+                _section(
+                  title: context.textFor('Звук тика', 'Tick sound'),
+                  detail: context.textFor(
+                    'Для всех практик с включёнными интервальными тиками.',
+                    'For all practices with interval ticks enabled.',
+                  ),
+                  kind: 'tick',
+                  sounds: _tickSounds,
+                  selections: selections,
+                ),
               ],
-              _section(
-                title: context.textFor(
-                  'Звук окончания практики',
-                  'Practice completion sound',
-                ),
-                detail: context.textFor(
-                  'Звучит в заданное время, если включён «Сигнал пробуждения».',
-                  'Plays at the set time when the wake-up alarm is enabled.',
-                ),
-                kind: 'finish',
-                sounds: practiceFinishSounds,
-                selections: selections,
-              ),
-              const SizedBox(height: Space.m),
-              _section(
-                title: context.textFor('Звук тика', 'Tick sound'),
-                detail: context.textFor(
-                  'Для всех практик с включёнными интервальными тиками.',
-                  'For all practices with interval ticks enabled.',
-                ),
-                kind: 'tick',
-                sounds: _tickSounds,
-                selections: selections,
-              ),
-            ],
+            ),
           );
         },
       ),

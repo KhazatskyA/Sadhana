@@ -181,9 +181,8 @@ class _PointsSettingsScreenState extends State<PointsSettingsScreen> {
                     })
                       DropdownMenuItem(
                         value: source,
-                        child: Text(
+                        child: ButtonLabel(
                           formulaSourceText(context, source, widget.practice),
-                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
                   ],

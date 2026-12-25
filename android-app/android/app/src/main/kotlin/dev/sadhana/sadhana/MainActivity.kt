@@ -34,6 +34,7 @@ class MainActivity : FlutterActivity() {
     private val practiceTimer by lazy { PracticeTimer(applicationContext) }
     private val practiceAudio by lazy { PracticeAudio(applicationContext) }
     private val timerSounds by lazy { TimerSoundSettings(applicationContext) }
+    private var voicePreview: PracticeAnnouncement? = null
     private val soundPlayback by lazy { TimerSoundPlayback(applicationContext) }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -142,6 +143,11 @@ class MainActivity : FlutterActivity() {
                                 val theme = requireNotNull(call.argument<String>("theme"))
                                 require(theme == "system" || theme == "light" || theme == "dark")
                                 database.setSetting("theme", theme)
+                            }
+                            "setLastPracticeSet" -> {
+                                val id = requireNotNull(call.argument<String>("id"))
+                                require(id == DEFAULT_SET || database.setting("$SET_PREFIX$id") != null)
+                                database.setSetting("last_practice_set", id)
                             }
                             "setTimerFocus" -> {
                                 val focus = requireNotNull(call.argument<String>("focus"))
@@ -253,10 +259,12 @@ class MainActivity : FlutterActivity() {
                             restartTimerService()
                             result.success(null)
                         }
-                        "next" -> {
+                        "next", "completeStep" -> {
                             check(!practiceTimer.paused())
-                            practiceTimer.skip()
-                            restartTimerService()
+                            val index = requireNotNull(call.argument<Int>("step"))
+                            if (practiceTimer.advance(index, skipped = call.method == "next")) {
+                                restartTimerService()
+                            }
                             result.success(null)
                         }
                         "elapsed" -> result.success(practiceTimer.elapsed())
@@ -280,18 +288,40 @@ class MainActivity : FlutterActivity() {
             channel.setMethodCallHandler { call, result ->
                 try {
                     fun sound() = requireNotNull(TimerSound.find(call.argument<String>("id")))
+                    fun russian() = requireNotNull(call.argument<Boolean>("russian"))
                     when (call.method) {
-                        "selections" -> result.success(TimerSoundKind.entries.associate { it.key to timerSounds.selected(it).id })
+                        "selections" -> result.success(mapOf(
+                            "finish" to timerSounds.selected(TimerSoundKind.FINISH).id,
+                            "tick" to timerSounds.selected(TimerSoundKind.TICK).id,
+                            "volumes" to SoundLevel.entries.associate { it.key to timerSounds.percent(it) },
+                            "voice" to timerSounds.voice(russian())
+                        ))
+                        "setVolume" -> {
+                            val level = SoundLevel.entries.first { it.key == call.argument<String>("kind") }
+                            timerSounds.saveVolume(level, requireNotNull(call.argument<Int>("percent")))
+                            result.success(null)
+                        }
+                        "voices" -> listVoices(applicationContext, russian()) { result.success(it) }
+                        "setVoice" -> {
+                            timerSounds.saveVoice(russian(), call.argument<String>("name"))
+                            result.success(null)
+                        }
+                        "previewVoice" -> {
+                            stopPreview()
+                            voicePreview = PracticeAnnouncement(applicationContext).also { it.preview(russian()) }
+                            result.success(null)
+                        }
                         "select" -> {
                             timerSounds.save(sound())
                             result.success(null)
                         }
                         "preview" -> {
-                            soundPlayback.play(sound())
+                            stopPreview()
+                            soundPlayback.play(sound(), alarm = call.argument<Boolean>("alarm") == true)
                             result.success(null)
                         }
                         "stopPreview" -> {
-                            soundPlayback.close()
+                            stopPreview()
                             result.success(null)
                         }
                         else -> result.notImplemented()
@@ -562,8 +592,14 @@ class MainActivity : FlutterActivity() {
         uiSoundChannel?.setMethodCallHandler(null)
         uiSounds?.release()
         uiSounds = null
-        soundPlayback.close()
+        stopPreview()
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    private fun stopPreview() {
+        soundPlayback.close()
+        voicePreview?.close()
+        voicePreview = null
     }
 
     private companion object {

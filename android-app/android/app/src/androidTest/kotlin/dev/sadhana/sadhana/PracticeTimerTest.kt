@@ -64,8 +64,21 @@ class PracticeTimerTest : InstrumentationTestCase() {
     fun testSkippedOpenStepSurvivesSerialization() {
         val first = CompositePlan.Step("a", "Киртан", 60, null)
         val open = CompositePlan.Step("c", "Свадхьяя", 0, null, open = true)
-        val skipped = CompositePlan(true, listOf(first, open, first)).skip(100)
-        assertEquals(skipped.steps, CompositePlan.decode(skipped.encode()).steps)
+        val plan = CompositePlan(true, listOf(first, open, first))
+        timer().start("custom_plan", elapsedRealtime, plan = plan)
+        elapsedRealtime += 100_000
+        assertTrue(timer().advance(1, skipped = true))
+        val restored = timer().plan()!!
+        assertEquals(plan.advance(100, 1, skipped = true).steps, restored.steps)
+        val steps = timer().session()!!["steps"] as List<*>
+        assertEquals(listOf(false, true, false), steps.map { (it as Map<*, *>)["skipped"] })
+    }
+
+    fun testOlderSessionsDefaultToNoSkips() {
+        val plan = CompositePlan.decode(
+            """{"russian":true,"steps":[{"id":"a","title":"Киртан","seconds":60,"open":false}]}"""
+        )
+        assertFalse(plan.steps.single().skipped)
     }
 
     fun testRebootDiscardsTimestampEvenIfNewUptimeIsGreater() {

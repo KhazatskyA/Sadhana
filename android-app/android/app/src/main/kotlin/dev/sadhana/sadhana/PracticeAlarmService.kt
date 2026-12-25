@@ -108,7 +108,7 @@ class PracticeAlarmService : Service() {
         try {
             // Overlapping reminders share one speaker. The earliest deadline sounds first.
             if (currentSound != next.sound) {
-                playback.play(next.sound, loop = true) { endRinging(keepReminder = true) }
+                playback.play(next.sound, loop = true, alarm = true) { endRinging(keepReminder = true) }
                 currentSound = next.sound
             }
             handler.postDelayed(countdown, (next.expiresAt - SystemClock.elapsedRealtime()).coerceAtLeast(0))

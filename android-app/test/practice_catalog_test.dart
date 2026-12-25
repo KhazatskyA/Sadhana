@@ -2,11 +2,114 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sadhana/diary.dart';
+import 'package:sadhana/diary_editor.dart';
 import 'package:sadhana/main.dart';
 
 import 'picker_helpers.dart';
 
 void main() {
+  testWidgets(
+    'a practice shares its local playlist across set, timer and session picker',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const database = MethodChannel('dev.sadhana.diary/database');
+      const timer = MethodChannel('dev.sadhana.diary/timer');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const practice = Practice(
+        'custom_rest',
+        'Отдых',
+        'Rest',
+        setId: 'evening',
+        timed: true,
+      );
+      var enabled = false;
+      final tracks = <String>[];
+      messenger.setMockMethodCallHandler(timer, (_) async => null);
+      messenger.setMockMethodCallHandler(database, (call) async {
+        switch (call.method) {
+          case 'preferences':
+            return {
+              'language': 'en',
+              'active': [if (enabled) practice.id],
+              'sets': [
+                {'id': 'evening', 'name': 'Evening'},
+              ],
+              'catalog': [practice.toMap()],
+              'audioFiles': {practice.id: tracks},
+            };
+          case 'practiceAlarms':
+            return [];
+          case 'progress':
+            return {'entries': [], 'schedules': {}};
+          case 'setActive':
+            expect(call.arguments['id'], practice.id);
+            enabled = call.arguments['active'] as bool;
+            return null;
+          case 'pickAudioFile':
+            return ['content://audio/1', 'content://audio/2'];
+          case 'addPracticeAudio':
+            expect(call.arguments['id'], practice.id);
+            tracks.addAll(['First.mp3', 'Second.mp3']);
+            return tracks;
+          case 'removePracticeAudio':
+            expect(call.arguments['id'], practice.id);
+            tracks.removeAt(call.arguments['index'] as int);
+            return tracks;
+        }
+        fail('Unexpected database call: ${call.method}');
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(database, null);
+        messenger.setMockMethodCallHandler(timer, null);
+      });
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      final audio = find.byType(PracticeAudioButton);
+      Finder count(int n) =>
+          find.descendant(of: audio, matching: find.text('$n'));
+      await tester.pumpWidget(const SadhanaApp());
+      await tester.pumpAndSettle();
+      await tap(find.text('Choose practices'));
+      await tap(find.text('Evening'));
+      await tap(audio);
+      await tap(find.text('Add files'));
+      await tap(find.text('Done'));
+      expect(count(2), findsOneWidget);
+      expect(enabled, isFalse);
+      await tap(find.widgetWithText(SwitchListTile, 'Rest'));
+      await tap(find.byType(BackButton));
+      await tap(find.byType(BackButton));
+      await tap(find.byTooltip('Open timer'));
+      await tap(audio);
+      expect(find.text('First.mp3'), findsOneWidget);
+      expect(find.text('Second.mp3'), findsOneWidget);
+      await tap(find.text('Done'));
+      await tap(find.byType(BackButton));
+      await tap(find.text('Schedule').last);
+      await tap(find.text('New session'));
+      await tap(find.text('Add a practice'));
+      await tap(find.text('My practices'));
+      await tap(find.text('Evening').last);
+      expect(count(2), findsOneWidget);
+      await tap(audio);
+      await tap(find.byTooltip('Remove First.mp3'));
+      await tap(find.text('Done'));
+      expect(count(1), findsOneWidget);
+      expect(find.byType(BottomSheet), findsOneWidget);
+      await tap(find.text('Rest'));
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(tracks, ['Second.mp3']);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets(
     'a bilingual practice keeps logged units and points after catalog deletion',
     (tester) async {

@@ -91,8 +91,8 @@ class MoreScreen extends StatelessWidget {
             icon: Doodle.bell,
             title: context.textFor('Звуки', 'Sounds'),
             subtitle: context.textFor(
-              'Нажатия, окончание практики, тики',
-              'Taps, practice end, ticks',
+              'Громкость, сигналы и голос',
+              'Volume, sounds and voice',
             ),
             onTap: onSounds,
           ),

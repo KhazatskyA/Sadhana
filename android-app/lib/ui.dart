@@ -87,6 +87,35 @@ SketchBorder sketch(
   seed: seed,
 );
 
+// This also reaches the flexible text inside Material's .icon buttons.
+Widget _buttonForeground(
+  BuildContext context,
+  Set<WidgetState> states,
+  Widget? child,
+) => DefaultTextStyle.merge(
+  maxLines: 1,
+  softWrap: false,
+  overflow: TextOverflow.ellipsis,
+  child: child ?? const SizedBox.shrink(),
+);
+
+/// For controls that do not inherit a Material button theme.
+class ButtonLabel extends StatelessWidget {
+  const ButtonLabel(this.text, {this.style, super.key});
+
+  final String text;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    text,
+    style: style,
+    maxLines: 1,
+    softWrap: false,
+    overflow: TextOverflow.ellipsis,
+  );
+}
+
 ThemeData diaryTheme(Brightness brightness) {
   final dark = brightness == Brightness.dark;
   final colors = dark
@@ -337,6 +366,7 @@ ThemeData diaryTheme(Brightness brightness) {
       style: FilledButton.styleFrom(
         minimumSize: const Size(64, 52),
         textStyle: buttonText,
+        foregroundBuilder: _buttonForeground,
         shape: SketchBorder(
           side: BorderSide(
             color: colors.onSurface.withValues(alpha: 0.55),
@@ -351,6 +381,7 @@ ThemeData diaryTheme(Brightness brightness) {
       style: OutlinedButton.styleFrom(
         minimumSize: const Size(64, 52),
         textStyle: buttonText,
+        foregroundBuilder: _buttonForeground,
         foregroundColor: colors.onSurface,
         // The same note paper as the cards and plaques beside it.
         backgroundColor: colors.surfaceContainerLow,
@@ -361,6 +392,7 @@ ThemeData diaryTheme(Brightness brightness) {
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         textStyle: buttonText,
+        foregroundBuilder: _buttonForeground,
         foregroundColor: colors.accentInk,
       ),
     ),
