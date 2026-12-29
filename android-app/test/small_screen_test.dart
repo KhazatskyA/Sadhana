@@ -129,6 +129,12 @@ void main() {
             tester,
             find.text(language == 'ru' ? 'Всё время' : 'All time'),
           );
+          await tester.tap(find.text(language == 'ru' ? 'Время' : 'Time'));
+          await tester.pumpAndSettle();
+          expect(
+            find.text(language == 'ru' ? '0 ч 0 мин' : '0 h 0 min'),
+            findsOneWidget,
+          );
         }
       }
       expect(tester.takeException(), isNull);

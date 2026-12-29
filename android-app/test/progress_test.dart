@@ -13,9 +13,11 @@ DiaryEntry entry(
   int rating = 9,
   int? seconds,
   double? km,
+  String? compositeId,
 }) => DiaryEntry({
   'id': 1,
   'practice_id': practice,
+  'composite_id': compositeId,
   'day': day,
   'saved_at': 0,
   'offset_minutes': 0,
@@ -31,7 +33,29 @@ Widget app(Widget child) => MaterialApp(
   home: Scaffold(body: child),
 );
 
+ProgressChartPainter chart(WidgetTester tester) =>
+    tester
+            .widget<CustomPaint>(find.byKey(const ValueKey('progress-plot')))
+            .painter!
+        as ProgressChartPainter;
+
 void main() {
+  test(
+    'daily minutes include each recorded step once and skip missing time',
+    () {
+      final entries = [
+        entry('kirtan', seconds: 600),
+        entry('kirtan', seconds: 900, compositeId: 'morning'),
+        entry('lesson_2', seconds: 1200, compositeId: 'morning'),
+        entry('running', km: 5, day: '2026-11-19'),
+        entry('asanas', seconds: 1800, day: '2026-11-18', rating: 1),
+      ];
+      expect(dailyMinutes(entries), {'2026-11-20': 45, '2026-11-18': 30});
+      expect(dailyMinutes(entries, practiceId: 'kirtan'), {'2026-11-20': 25});
+      expect(dailyMinutes(entries, practiceId: 'morning'), {'2026-11-20': 35});
+    },
+  );
+
   test('default formulas use rounded inputs and round points per entry', () {
     int points(DiaryEntry e) =>
         practicesById[e.practiceId]!.defaultFormula.points(e);
@@ -235,13 +259,7 @@ void main() {
       );
       expect(find.text('Все практики'), findsOneWidget);
       expect(find.text('18 очков'), findsOneWidget);
-      PointsChartPainter painter() =>
-          tester
-                  .widget<CustomPaint>(
-                    find.byKey(const ValueKey('progress-plot')),
-                  )
-                  .painter!
-              as PointsChartPainter;
+      ProgressChartPainter painter() => chart(tester);
       expect(painter().span, 7);
       final ceiling = painter().ceiling;
       final center = tester.getCenter(
@@ -274,6 +292,45 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('time chart shows daily durations and the visible period total', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      app(
+        ProgressScreen(
+          day: DateTime.utc(2026, 11, 20),
+          entries: [
+            entry('kirtan', seconds: 45 * 60),
+            entry('asanas', seconds: 30 * 60),
+            entry('lesson_2'),
+            entry('kirtan', seconds: 15 * 60, day: '2026-11-18'),
+            entry('kirtan', seconds: 60 * 60, day: '2026-11-10'),
+          ],
+          formulas: const {},
+        ),
+      ),
+    );
+    await tester.tap(find.text('Время'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 ч 30 мин'), findsOneWidget);
+    expect(chart(tester).values, [60, 0, 0, 0, 0, 0, 0, 0, 15, 0, 75]);
+    expect(chart(tester).numberLabel(75), '1:15');
+    expect(chart(tester).numberLabel(5), '0:05');
+    await tester.tap(find.text('Всё время'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 ч 30 мин'), findsOneWidget);
+    await tester.tap(find.text('Все практики'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Второй урок').last);
+    await tester.pumpAndSettle();
+    expect(find.text('0 ч 0 мин'), findsOneWidget);
+    expect(chart(tester).emptyLabel, 'Время пока не записано');
+    await tester.tap(find.text('Очки'));
+    await tester.pumpAndSettle();
+    expect(find.text('9 очков'), findsOneWidget);
+    expect(chart(tester).span, 11);
+  });
 
   testWidgets('coefficient is chosen with decimal wheels and restores source', (
     tester,

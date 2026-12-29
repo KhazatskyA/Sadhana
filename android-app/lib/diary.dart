@@ -234,6 +234,27 @@ Map<String, int> dailyPoints(
   Map<(String, String), int> regularity = const {},
 }) {
   final byId = catalog ?? practicesById;
+  return _dailyTotals(entries, practiceId, (entry) {
+    final practice = byId[entry.practiceId];
+    if (practice == null) return null;
+    return (formulas[practice.id] ?? practice.defaultFormula).points(
+      entry,
+      regularity: regularity[(entry.practiceId, entry.day)] ?? 10,
+    );
+  });
+}
+
+// Keep recorded durations even if the practice's timer was later disabled.
+Map<String, int> dailyMinutes(
+  Iterable<DiaryEntry> entries, {
+  String? practiceId,
+}) => _dailyTotals(entries, practiceId, (entry) => entry.durationMinutes);
+
+Map<String, int> _dailyTotals(
+  Iterable<DiaryEntry> entries,
+  String? practiceId,
+  int? Function(DiaryEntry) valueOf,
+) {
   final totals = <String, int>{};
   for (final entry in entries) {
     if (practiceId != null &&
@@ -241,13 +262,8 @@ Map<String, int> dailyPoints(
         entry.compositeId != practiceId) {
       continue;
     }
-    final practice = byId[entry.practiceId];
-    if (practice == null) continue;
-    final points = (formulas[practice.id] ?? practice.defaultFormula).points(
-      entry,
-      regularity: regularity[(entry.practiceId, entry.day)] ?? 10,
-    );
-    totals.update(entry.day, (total) => total + points, ifAbsent: () => points);
+    final value = valueOf(entry);
+    if (value != null) totals[entry.day] = (totals[entry.day] ?? 0) + value;
   }
   return totals;
 }

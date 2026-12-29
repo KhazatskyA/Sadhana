@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -1176,7 +1177,7 @@ class _PracticeRow extends StatelessWidget {
           InkWell(
             customBorder: const CircleBorder(),
             onTap: onEntries,
-            child: _PracticeStatus(
+            child: PracticeStatus(
               practice: practice,
               count: count,
               isYesterday: isYesterday,
@@ -1239,14 +1240,53 @@ class _PracticeRow extends StatelessWidget {
   }
 }
 
-/// The practice icon in a ring. The fill shows whether the practice is logged
-/// for the day, the ring colour the regularity coefficient (red → green).
-class _PracticeStatus extends StatelessWidget {
-  const _PracticeStatus({
+class _RegularityRing extends CustomPainter {
+  const _RegularityRing(this.coefficient, this.active, this.inactive);
+
+  final int coefficient;
+  final Color active;
+  final Color inactive;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const width = 4.0;
+    final ring = (Offset.zero & size).deflate(width / 2);
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = width;
+    if (coefficient == 10) {
+      canvas.drawOval(ring, paint..color = active);
+      return;
+    }
+    const step = 2 * math.pi / 10;
+    const gap = step / 6;
+    for (var i = 0; i < 10; i++) {
+      canvas.drawArc(
+        ring,
+        -math.pi / 2 + i * step + gap / 2,
+        step - gap,
+        false,
+        paint..color = i < coefficient ? active : inactive,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_RegularityRing oldDelegate) =>
+      coefficient != oldDelegate.coefficient ||
+      active != oldDelegate.active ||
+      inactive != oldDelegate.inactive;
+}
+
+/// The centre counts today's or yesterday's completions. The outer ring
+/// shows regularity independently, once per scheduled day.
+class PracticeStatus extends StatelessWidget {
+  const PracticeStatus({
     required this.practice,
     required this.count,
     required this.isYesterday,
     required this.regularity,
+    super.key,
   });
 
   final Practice practice;
@@ -1264,7 +1304,13 @@ class _PracticeStatus extends StatelessWidget {
             locale: context.language,
             decimalDigits: 1,
           ).format(coefficient / 10);
-    final logged = count > 0;
+    final dark = colors.brightness == Brightness.dark;
+    final fill = switch (count) {
+      0 => colors.surfaceContainerHighest,
+      1 => dark ? const Color(0xFF6E7A3C) : Kraft.olive,
+      _ => dark ? const Color(0xFF506595) : Kraft.indigo,
+    };
+    const chalk = Color(0xFFFFF8EE);
     return Tooltip(
       message: value == null
           ? context.textFor('Записи практики', 'Practice entries')
@@ -1286,60 +1332,62 @@ class _PracticeStatus extends StatelessWidget {
         child: ExcludeSemantics(
           child: SizedBox.square(
             dimension: 48,
-            // The regularity ring, traced by hand like the stamp inside it.
-            child: Container(
-              padding: const EdgeInsets.all(3),
-              decoration: ShapeDecoration(
-                shape: SketchBorder(
-                  side: BorderSide(
-                    width: 2.6,
-                    color: coefficient == null
-                        ? Colors.transparent
-                        : regularityColor(coefficient, colors.brightness),
-                  ),
-                  radius: 24,
-                  wobble: 1.2,
-                  seed: practice.id.hashCode % 50 + 7,
-                ),
-              ),
-              child: Badge(
-                isLabelVisible: count > 1,
-                backgroundColor: colors.primary,
-                textColor: colors.onPrimary,
-                label: Text('$count'),
-                offset: const Offset(2, -4),
+            child: CustomPaint(
+              painter: coefficient == null
+                  ? null
+                  : _RegularityRing(
+                      coefficient,
+                      regularityColor(coefficient, colors.brightness),
+                      dark ? Kraft.pencilDark : const Color(0xFFDFD1BB),
+                    ),
+              child: Padding(
+                padding: const EdgeInsets.all(6),
                 child: Container(
                   decoration: ShapeDecoration(
-                    // Olive for done, so it reads apart from the
-                    // terracotta "+" that adds another session.
-                    color: logged
-                        ? (colors.brightness == Brightness.dark
-                              ? const Color(0xFF6E7A3C)
-                              : Kraft.olive)
-                        : colors.surfaceContainerHighest,
-                    // The same hand-traced ring as the practice stamps.
+                    color: fill,
                     shape: SketchBorder(
                       side: inkLine(colors, width: 1.1),
-                      radius: 21,
+                      radius: 18,
                       wobble: 1,
                       seed: practice.id.hashCode % 50,
                     ),
                   ),
                   alignment: Alignment.center,
-                  child: logged
-                      ? DoodleIcon(
-                          Doodle.check,
-                          size: 24,
-                          color: const Color(0xFFFFF8EE),
-                        )
-                      : PracticeGlyph(
-                          practice,
-                          size: 24,
-                          // White ink on the dark sheet, brown on kraft.
-                          color: colors.brightness == Brightness.dark
-                              ? colors.onSecondaryContainer
-                              : colors.onSurfaceVariant,
+                  child: switch (count) {
+                    0 => PracticeGlyph(
+                      practice,
+                      color: dark
+                          ? colors.onSecondaryContainer
+                          : colors.onSurfaceVariant,
+                    ),
+                    1 => const DoodleIcon(Doodle.check, size: 24, color: chalk),
+                    _ => Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const DoodleIcon(
+                              Doodle.check,
+                              size: 14,
+                              color: chalk,
+                            ),
+                            const SizedBox(width: 1),
+                            Text(
+                              '$count',
+                              style: const TextStyle(
+                                color: chalk,
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                                height: 1,
+                              ),
+                            ),
+                          ],
                         ),
+                      ),
+                    ),
+                  },
                 ),
               ),
             ),

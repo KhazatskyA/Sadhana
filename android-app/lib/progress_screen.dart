@@ -7,7 +7,7 @@ import 'diary.dart';
 import 'number_picker.dart';
 import 'ui.dart';
 
-/// The viewport only transforms dates. The points axis never follows gestures.
+/// The viewport only transforms dates. The vertical axis never follows gestures.
 class ProgressViewport {
   ProgressViewport(this.totalDays) {
     reset();
@@ -70,7 +70,28 @@ class ProgressScreen extends StatefulWidget {
   State<ProgressScreen> createState() => _ProgressScreenState();
 }
 
+enum _Metric { points, time }
+
+double _chartCeiling(int maximum, _Metric metric) {
+  final rawStep = math.max(1.0, maximum / 4);
+  if (metric == _Metric.time) {
+    const steps = [1, 2, 5, 10, 15, 20, 30, 45, 60];
+    final minutes = steps.firstWhere(
+      (step) => step >= rawStep,
+      orElse: () => (rawStep / 60).ceil() * 60,
+    );
+    return minutes * 4.0;
+  }
+  final magnitude = math
+      .pow(10, (math.log(rawStep) / math.ln10).floor())
+      .toDouble();
+  final step =
+      [1, 2, 5, 10].firstWhere((n) => n * magnitude >= rawStep) * magnitude;
+  return step * 4;
+}
+
 class _ProgressScreenState extends State<ProgressScreen> {
+  _Metric _metric = _Metric.points;
   String _selected = '';
   late DateTime _first;
   late ProgressViewport _viewport;
@@ -122,13 +143,17 @@ class _ProgressScreenState extends State<ProgressScreen> {
         !available.any((practice) => practice.id == _selected)) {
       _selected = '';
     }
-    final totals = dailyPoints(
-      widget.entries,
-      widget.formulas,
-      practiceId: _selected.isEmpty ? null : _selected,
-      catalog: catalog,
-      regularity: widget.regularity,
-    );
+    final practiceId = _selected.isEmpty ? null : _selected;
+    final isTime = _metric == _Metric.time;
+    final totals = isTime
+        ? dailyMinutes(widget.entries, practiceId: practiceId)
+        : dailyPoints(
+            widget.entries,
+            widget.formulas,
+            practiceId: practiceId,
+            catalog: catalog,
+            regularity: widget.regularity,
+          );
     final values = List.generate(
       _viewport.totalDays,
       (index) => totals[dayKey(_first.add(Duration(days: index)))] ?? 0,
@@ -138,18 +163,29 @@ class _ProgressScreenState extends State<ProgressScreen> {
       values.length - 1,
       (_viewport.start + _viewport.span).ceil() - 1,
     );
-    final visiblePoints = values
+    final visibleTotal = values
         .sublist(from, through + 1)
         .fold(0, (a, b) => a + b);
-    final maxPoints = values.fold(0, math.max);
+    final totalLabel = isTime
+        ? '${context.number(visibleTotal ~/ 60)} ${context.textFor('ч', 'h')} '
+              '${context.minutesText(visibleTotal % 60)}'
+        : '$visibleTotal ${context.pointsWord(visibleTotal)}';
+    final maximum = values.fold(0, math.max);
     // A fixed scale for the entire selected history, independent of the viewport.
-    final rawStep = math.max(1.0, maxPoints / 4);
-    final magnitude = math
-        .pow(10, (math.log(rawStep) / math.ln10).floor())
-        .toDouble();
-    final step =
-        [1, 2, 5, 10].firstWhere((n) => n * magnitude >= rawStep) * magnitude;
-    final ceiling = step * 4;
+    final ceiling = _chartCeiling(maximum, _metric);
+    String axisLabel(num value) {
+      if (isTime) {
+        final minutes = value.toInt();
+        return '${minutes ~/ 60}:${(minutes % 60).toString().padLeft(2, '0')}';
+      }
+      return value >= 10000
+          ? NumberFormat.compact(locale: context.language).format(value)
+          : context.number(value, decimals: 0);
+    }
+
+    final emptyLabel = isTime
+        ? context.textFor('Время пока не записано', 'No time recorded yet')
+        : context.textFor('Очков пока нет', 'No points yet');
     final theme = Theme.of(context);
 
     final colors = theme.colorScheme;
@@ -160,6 +196,23 @@ class _ProgressScreenState extends State<ProgressScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          SegmentedButton<_Metric>(
+            showSelectedIcon: false,
+            segments: [
+              ButtonSegment(
+                value: _Metric.points,
+                label: ButtonLabel(context.textFor('Очки', 'Points')),
+              ),
+              ButtonSegment(
+                value: _Metric.time,
+                label: ButtonLabel(context.textFor('Время', 'Time')),
+              ),
+            ],
+            selected: {_metric},
+            onSelectionChanged: (value) =>
+                setState(() => _metric = value.single),
+          ),
+          const SizedBox(height: Space.m),
           ChoiceField<String>(
             label: context.textFor('Практика', 'Practice'),
             value: _selected,
@@ -208,7 +261,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
           const SizedBox(height: Space.l),
           OneLine(
             Text(
-              context.textFor('$visiblePoints очков', '$visiblePoints points'),
+              totalLabel,
               style: theme.textTheme.headlineSmall?.copyWith(
                 fontWeight: FontWeight.w600,
               ),
@@ -238,9 +291,9 @@ class _ProgressScreenState extends State<ProgressScreen> {
                       (position.dx - 52) / plotWidth;
                   return Semantics(
                     label: context.textFor(
-                      'График очков по дням. Масштабируйте двумя пальцами по горизонтали, '
+                      '${isTime ? 'Время практик' : 'Очки'} по дням. Масштабируйте двумя пальцами по горизонтали, '
                           'сдвигайте для просмотра истории.',
-                      'Daily points chart. Pinch horizontally to zoom, drag to view history.',
+                      'Daily ${isTime ? 'practice time' : 'points'} chart. Pinch horizontally to zoom, drag to view history.',
                     ),
                     child: GestureDetector(
                       key: const ValueKey('progress-chart'),
@@ -262,18 +315,14 @@ class _ProgressScreenState extends State<ProgressScreen> {
                       child: CustomPaint(
                         key: const ValueKey('progress-plot'),
                         size: Size.infinite,
-                        painter: PointsChartPainter(
+                        painter: ProgressChartPainter(
                           values: values,
                           start: _viewport.start,
                           span: _viewport.span,
                           ceiling: ceiling,
                           firstDay: _first,
                           dateLabel: context.shortDate,
-                          numberLabel: (n) => n >= 10000
-                              ? NumberFormat.compact(
-                                  locale: context.language,
-                                ).format(n)
-                              : context.number(n, decimals: 0),
+                          numberLabel: axisLabel,
                           lineColor: theme.colorScheme.accentInk,
                           gridColor: theme.colorScheme.outlineVariant,
                           textStyle: theme.textTheme.labelSmall!.copyWith(
@@ -281,12 +330,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
                           ),
                           textDirection: Directionality.of(context),
                           textScaler: MediaQuery.textScalerOf(context),
-                          emptyLabel: maxPoints == 0
-                              ? context.textFor(
-                                  'Очков пока нет',
-                                  'No points yet',
-                                )
-                              : null,
+                          emptyLabel: maximum == 0 ? emptyLabel : null,
                         ),
                       ),
                     ),
@@ -324,8 +368,8 @@ class _ProgressScreenState extends State<ProgressScreen> {
   }
 }
 
-class PointsChartPainter extends CustomPainter {
-  PointsChartPainter({
+class ProgressChartPainter extends CustomPainter {
+  ProgressChartPainter({
     required this.values,
     required this.start,
     required this.span,
@@ -451,5 +495,5 @@ class PointsChartPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(PointsChartPainter oldDelegate) => true;
+  bool shouldRepaint(ProgressChartPainter oldDelegate) => true;
 }

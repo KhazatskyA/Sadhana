@@ -6,23 +6,92 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:sadhana/dial.dart';
 import 'package:sadhana/diary.dart';
+import 'package:sadhana/diary_screens.dart';
 import 'package:sadhana/main.dart';
 import 'package:sadhana/practice_alarms.dart';
 import 'package:sadhana/ui.dart';
 
-Color renderedRingColor(WidgetTester tester, String coefficient) {
-  final count = find.byTooltip(
-    'Practice entries\nRegularity coefficient — $coefficient',
-  );
-  final ring = tester.widget<DecoratedBox>(
-    find.descendant(of: count, matching: find.byType(DecoratedBox)).first,
-  );
-  return ((ring.decoration as ShapeDecoration).shape as SketchBorder)
-      .side
-      .color;
-}
+CustomPainter? ringPainter(WidgetTester tester, Finder status) => tester
+    .widget<CustomPaint>(
+      find.descendant(of: status, matching: find.byType(CustomPaint)).first,
+    )
+    .painter;
 
 void main() {
+  for (final brightness in Brightness.values) {
+    testWidgets('regularity segments and completion fills in $brightness', (
+      tester,
+    ) async {
+      final status = find.byType(PracticeStatus);
+      Future<void> show(int? level, int count) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: diaryTheme(brightness),
+            home: Center(
+              child: PracticeStatus(
+                practice: practicesById['lesson_2']!,
+                regularity: level,
+                count: count,
+                isYesterday: false,
+              ),
+            ),
+          ),
+        );
+      }
+
+      Color? fill() {
+        final box = find.descendant(
+          of: status,
+          matching: find.byType(DecoratedBox),
+        );
+        final decoration = tester.widget<DecoratedBox>(box.first).decoration;
+        return (decoration as ShapeDecoration).color;
+      }
+
+      await show(null, 0);
+      expect(ringPainter(tester, status), isNull);
+      final empty = fill();
+      final colors = <Color>[];
+      for (var level = 1; level <= 10; level++) {
+        await show(level, 1);
+        final canvas = TestRecordingCanvas();
+        ringPainter(tester, status)!.paint(canvas, const Size.square(48));
+        final calls = canvas.invocations.map((c) => c.invocation);
+        final active = regularityColor(level, brightness);
+        colors.add(active);
+        if (level == 10) {
+          expect(calls.single.memberName, #drawOval);
+          expect(
+            (calls.single.positionalArguments.last as Paint).color,
+            isSameColorAs(active),
+          );
+        } else {
+          final segments = calls
+              .where((c) => c.memberName == #drawArc)
+              .map((c) => (c.positionalArguments.last as Paint).color);
+          expect(segments, hasLength(10));
+          expect(segments.take(level), everyElement(isSameColorAs(active)));
+          expect(
+            segments.skip(level),
+            everyElement(isNot(isSameColorAs(active))),
+          );
+        }
+      }
+      expect(colors.toSet(), hasLength(4));
+      for (final start in [0, 3, 6]) {
+        expect(colors.skip(start).take(3), everyElement(colors[start]));
+      }
+      final once = fill();
+      await show(10, 2);
+      expect({empty, once, fill()}, hasLength(3));
+      expect(find.text('2'), findsOneWidget);
+      final twice = fill();
+      await show(10, 12);
+      expect(fill(), twice);
+      expect(find.text('12'), findsOneWidget);
+    });
+  }
+
   testWidgets(
     'choosing another practice replaces the previous schedule selection',
     (tester) async {
@@ -255,8 +324,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('New session').hitTestable(), findsNothing);
       expect(
-        renderedRingColor(tester, '0.5'),
-        regularityColor(5, Brightness.light),
+        find.byTooltip('Practice entries\nRegularity coefficient — 0.5'),
+        findsOneWidget,
       );
       expect(
         tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
@@ -266,7 +335,7 @@ void main() {
     },
   );
 
-  testWidgets('saving a scheduled completion changes the rendered ring color', (
+  testWidgets('only the first completion advances the regularity ring', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(412, 892);
@@ -322,20 +391,17 @@ void main() {
 
     await tester.pumpWidget(const SadhanaApp());
     await tester.pumpAndSettle();
-    final before = renderedRingColor(tester, '0.5');
+    CustomPainter ring(String value) => ringPainter(
+      tester,
+      find.byTooltip('Practice entries\nRegularity coefficient — $value'),
+    )!;
+    final before = ring('0.5');
     await logCompletion();
-    final after = renderedRingColor(tester, '0.6');
-    expect(before, regularityColor(5, Brightness.light));
-    expect(after, regularityColor(6, Brightness.light));
-    // One more kept day moves the ring towards green.
-    expect(
-      HSLColor.fromColor(after).hue,
-      greaterThan(HSLColor.fromColor(before).hue),
-    );
-
+    final after = ring('0.6');
+    expect(after.shouldRepaint(before), isTrue);
     await logCompletion();
     expect(entries, hasLength(2));
-    expect(renderedRingColor(tester, '0.6'), after);
+    expect(ring('0.6').shouldRepaint(after), isFalse);
     await tester.pumpWidget(const SizedBox());
   });
 }
