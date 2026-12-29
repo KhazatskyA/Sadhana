@@ -257,72 +257,74 @@ class _CatalogScreenState extends State<CatalogScreen> {
                     if (mounted) setState(() {});
                   },
           ),
-          Row(
-            children: [
-              const SizedBox(width: Space.s),
-              Expanded(
-                child: Text(
-                  'UID  ${set.uid}',
-                  style: theme.textTheme.bodySmall,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              IconButton(
-                tooltip: tr('Копировать UID', 'Copy UID'),
-                icon: const Icon(Icons.copy_rounded),
-                onPressed: _run(() async {
-                  await Clipboard.setData(ClipboardData(text: set.uid));
-                  if (mounted) _message(tr('UID скопирован.', 'UID copied.'));
-                }),
-              ),
-            ],
-          ),
-          const Divider(height: 1),
-          Wrap(
-            alignment: WrapAlignment.spaceEvenly,
-            children: [
-              IconButton(
-                tooltip: tr('Изменить набор', 'Edit set'),
-                icon: const Icon(Icons.edit_outlined),
-                onPressed: _run(() => _edit(set)),
-              ),
-              IconButton(
-                tooltip: tr('Сохранить в файл', 'Save to file'),
-                icon: const Icon(Icons.save_alt_rounded),
-                onPressed: _run(() async {
-                  if (await SetFiles.write(exportSet(set, widget.catalog)) &&
-                      mounted) {
-                    _message(
-                      tr('Набор сохранён в файл.', 'Set saved to file.'),
-                    );
-                  }
-                }),
-              ),
-              IconButton(
-                tooltip: tr('Сохранить на сервер', 'Save to server'),
-                icon: const Icon(Icons.cloud_upload_outlined),
-                onPressed: _run(() => _upload(set)),
-              ),
-              IconButton(
-                tooltip: tr('Обновить с сервера', 'Update from server'),
-                icon: const Icon(Icons.sync_rounded),
-                onPressed: _run(
-                  () async => _import(
-                    await widget.server.download(set.uid),
-                    replace: set,
+          if (set.id != scheduleSetId) ...[
+            Row(
+              children: [
+                const SizedBox(width: Space.s),
+                Expanded(
+                  child: Text(
+                    'UID  ${set.uid}',
+                    style: theme.textTheme.bodySmall,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-              ),
-              if (set.id != defaultSetId)
                 IconButton(
-                  tooltip: tr('Удалить набор', 'Delete set'),
-                  icon: const Icon(Icons.delete_outline_rounded),
-                  color: theme.colorScheme.error,
-                  onPressed: _run(() => _archive(set)),
+                  tooltip: tr('Копировать UID', 'Copy UID'),
+                  icon: const Icon(Icons.copy_rounded),
+                  onPressed: _run(() async {
+                    await Clipboard.setData(ClipboardData(text: set.uid));
+                    if (mounted) _message(tr('UID скопирован.', 'UID copied.'));
+                  }),
                 ),
-            ],
-          ),
+              ],
+            ),
+            const Divider(height: 1),
+            Wrap(
+              alignment: WrapAlignment.spaceEvenly,
+              children: [
+                IconButton(
+                  tooltip: tr('Изменить набор', 'Edit set'),
+                  icon: const Icon(Icons.edit_outlined),
+                  onPressed: _run(() => _edit(set)),
+                ),
+                IconButton(
+                  tooltip: tr('Сохранить в файл', 'Save to file'),
+                  icon: const Icon(Icons.save_alt_rounded),
+                  onPressed: _run(() async {
+                    if (await SetFiles.write(exportSet(set, widget.catalog)) &&
+                        mounted) {
+                      _message(
+                        tr('Набор сохранён в файл.', 'Set saved to file.'),
+                      );
+                    }
+                  }),
+                ),
+                IconButton(
+                  tooltip: tr('Сохранить на сервер', 'Save to server'),
+                  icon: const Icon(Icons.cloud_upload_outlined),
+                  onPressed: _run(() => _upload(set)),
+                ),
+                IconButton(
+                  tooltip: tr('Обновить с сервера', 'Update from server'),
+                  icon: const Icon(Icons.sync_rounded),
+                  onPressed: _run(
+                    () async => _import(
+                      await widget.server.download(set.uid),
+                      replace: set,
+                    ),
+                  ),
+                ),
+                if (set.id != defaultSetId)
+                  IconButton(
+                    tooltip: tr('Удалить набор', 'Delete set'),
+                    icon: const Icon(Icons.delete_outline_rounded),
+                    color: theme.colorScheme.error,
+                    onPressed: _run(() => _archive(set)),
+                  ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -337,6 +339,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
         tr('Мои практики', 'My practices'),
         uid: widget.defaultUid,
       ),
+      scheduleSetId: PracticeSet(scheduleSetId, context.personalSetName),
       ...widget.sets,
     }.values.toList();
     final counts = <String, int>{};

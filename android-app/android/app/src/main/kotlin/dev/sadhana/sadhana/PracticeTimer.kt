@@ -29,6 +29,7 @@ internal class PracticeTimer(
     fun session(): Map<String, Any?>? {
         if (startedAt() == null) return null
         return mapOf(
+            "alarmId" to state.getString("alarmId", null),
             "practiceId" to requireNotNull(state.getString("practiceId", null)),
             "elapsed" to elapsed(),
             "wakeSeconds" to wakeSeconds(),
@@ -62,9 +63,9 @@ internal class PracticeTimer(
         return moved
     }
 
-    fun advance(expectedIndex: Int, skipped: Boolean): Boolean {
+    fun advance(expectedIndex: Int): Boolean {
         val plan = checkNotNull(plan()) { "No plan" }
-        val updated = plan.advance(elapsed(), expectedIndex, skipped)
+        val updated = plan.advance(elapsed(), expectedIndex)
         if (updated === plan) return false
         check(state.edit().putString("plan", updated.encode()).commit())
         return true
@@ -78,10 +79,12 @@ internal class PracticeTimer(
         }
     }
 
-    fun start(practiceId: String, startedAt: Long, wakeSeconds: Long? = null, plan: CompositePlan? = null) {
+    fun start(practiceId: String, startedAt: Long, wakeSeconds: Long? = null,
+              plan: CompositePlan? = null, alarmId: String? = null) {
         check(session() == null)
         check(state.edit()
             .putString("practiceId", practiceId)
+            .putString("alarmId", alarmId)
             .putString("plan", plan?.encode())
             .putLong("startedAt", startedAt)
             .putLong("startedWall", System.currentTimeMillis())

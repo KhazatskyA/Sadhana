@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'diary.dart';
 import 'number_picker.dart';
 import 'points_settings.dart';
+import 'practice_picker.dart';
+import 'practice_reminder.dart';
 import 'ui.dart';
 import 'step_ticks.dart';
 
@@ -33,8 +35,8 @@ Future<bool> confirmPracticeDeletion(
     context,
     title: context.textFor('Удалить практику?', 'Delete practice?'),
     message: context.textFor(
-      '«$title» исчезнет из набора. Записи и очки сохранятся.',
-      '“$title” will be removed from its set. Its entries and points will be kept.',
+      '«$title» исчезнет из набора и расписания. Записи и очки сохранятся.',
+      '“$title” will be removed from its set and schedule. Its entries and points will be kept.',
     ),
     confirm: context.textFor('Удалить', 'Delete'),
   );
@@ -50,6 +52,7 @@ class PracticeEditor extends StatefulWidget {
     this.sets = const {},
     this.catalog = const {},
     this.hasFormulaOverride = false,
+    this.allowDelete = true,
     super.key,
   });
 
@@ -61,6 +64,7 @@ class PracticeEditor extends StatefulWidget {
   final Map<String, PracticeSet> sets;
   final Map<String, Practice> catalog;
   final bool hasFormulaOverride;
+  final bool allowDelete;
 
   @override
   State<PracticeEditor> createState() => _PracticeEditorState();
@@ -72,7 +76,12 @@ class _PracticeEditorState extends State<PracticeEditor> {
   late final _titleEn = TextEditingController(text: widget.practice?.en);
   late final _unit = TextEditingController(text: widget.practice?.unitLabel);
   late String _setId = widget.setId;
-  late bool _timed = widget.practice?.timed ?? false;
+  late PracticeTimerMode _mode =
+      widget.practice?.timerMode ??
+      (_personal ? PracticeTimerMode.timer : PracticeTimerMode.none);
+  late PracticeReminder _reminder =
+      widget.practice?.reminder ?? const PracticeReminder();
+  bool get _timed => _mode == PracticeTimerMode.timer;
   late bool _supportsTicks = widget.practice?.supportsTicks ?? false;
   late bool _ticksByDefault = widget.practice?.ticksByDefault ?? false;
   late PointsSource _metric =
@@ -84,40 +93,30 @@ class _PracticeEditorState extends State<PracticeEditor> {
         !parent.archived &&
         parent.steps.any((step) => step.practiceId == widget.practice?.id),
   );
-  late bool _composite = widget.practice?.isComposite ?? false;
+  late bool _composite = widget.practice?.isComposite ?? _personal;
+  bool get _personal => _setId == scheduleSetId;
+  Iterable<Practice> get _members => widget.catalog.values.where(
+    (p) => _personal ? p.canBeSessionStep : p.canBeStep && p.setId == _setId,
+  );
   late final _steps = [...?widget.practice?.steps];
 
   Future<void> _addStep() async {
     FocusScope.of(context).unfocus();
-    final practice = await showModalBottomSheet<Practice>(
-      context: context,
-      useSafeArea: true,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        top: false,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(context).height * .7,
-          ),
-          child: ListView(
-            shrinkWrap: true,
-            children: [
-              for (final practice in widget.catalog.values)
-                if (practice.canBeStep)
-                  ListTile(
-                    leading: PracticeMark(practice),
-                    title: Text(context.practiceTitle(practice)),
-                    trailing: widget.audioButton?.call(practice),
-                    onTap: () => Navigator.pop(context, practice),
-                  ),
-            ],
-          ),
-        ),
-      ),
+    final practice = await pickPractice(
+      context,
+      title: context.textFor('Добавить этап', 'Add step'),
+      practices: _members,
+      sets: widget.sets,
+      initialSet: widget.catalog[_steps.lastOrNull?.practiceId]?.setId,
+      audioButton: widget.audioButton,
     );
     if (mounted && practice != null) {
-      setState(() => _steps.add(PracticeStep(practice.id, 300)));
+      final seconds = !practice.timed
+          ? 0
+          : _personal
+          ? 600
+          : 300;
+      setState(() => _steps.add(PracticeStep(practice.id, seconds)));
     }
   }
 
@@ -168,17 +167,23 @@ class _PracticeEditorState extends State<PracticeEditor> {
                 ),
               ],
             ),
-            NumberPickerField(
-              label: context.textFor('Длительность', 'Duration'),
-              suffix: context.textFor('мин', 'min'),
-              value: step.seconds ~/ 60,
-              minimum: 1,
-              maximum: 0x7fffffff ~/ 60,
-              enabled: !_saving,
-              onChanged: (value) => setState(
-                () => _steps[index] = step.withSeconds(value!.toInt() * 60),
+            if (step.seconds == 0)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(context.textFor('По готовности', 'Until done')),
+              )
+            else
+              NumberPickerField(
+                label: context.textFor('Длительность', 'Duration'),
+                suffix: context.textFor('мин', 'min'),
+                value: step.seconds ~/ 60,
+                minimum: 1,
+                maximum: 0x7fffffff ~/ 60,
+                enabled: !_saving,
+                onChanged: (value) => setState(
+                  () => _steps[index] = step.withSeconds(value!.toInt() * 60),
+                ),
               ),
-            ),
             if (practice != null)
               StepTicks(
                 step: step,
@@ -203,6 +208,8 @@ class _PracticeEditorState extends State<PracticeEditor> {
 
   Practice _changes() {
     final original = widget.practice;
+    final needsDuration = _composite || (_inUse && original?.timed == true);
+    final ticks = !_composite && (_timed || needsDuration) && _supportsTicks;
     final ru = _titleRu.text.trim();
     final en = _titleEn.text.trim();
     return Practice(
@@ -211,10 +218,11 @@ class _PracticeEditorState extends State<PracticeEditor> {
       en.isEmpty ? ru : en,
       setId: _setId,
       steps: _composite ? List.unmodifiable(_steps) : const [],
-      timed: _composite || _timed,
-      supportsTicks: !_composite && _timed && _supportsTicks,
-      ticksByDefault:
-          !_composite && _timed && _supportsTicks && _ticksByDefault,
+      timed: needsDuration || _timed,
+      manualOnly: needsDuration && _mode == PracticeTimerMode.none,
+      reminder: _mode == PracticeTimerMode.reminder ? _reminder : null,
+      supportsTicks: ticks,
+      ticksByDefault: ticks && _ticksByDefault,
       defaultFormula: _composite
           ? const PointsFormula(source: PointsSource.completion, coefficient: 0)
           : PointsFormula(source: _metric, coefficient: _coefficient),
@@ -274,13 +282,18 @@ class _PracticeEditorState extends State<PracticeEditor> {
         appBar: AppBar(
           title: OneLine(
             Text(
-              widget.practice == null
+              _personal && widget.practice == null
+                  ? context.textFor(
+                      'Новая составная практика',
+                      'New composite practice',
+                    )
+                  : widget.practice == null
                   ? context.textFor('Новая практика', 'New practice')
                   : context.textFor('Изменить практику', 'Edit practice'),
             ),
           ),
           actions: [
-            if (widget.practice != null)
+            if (widget.practice != null && widget.allowDelete)
               IconButton(
                 tooltip: context.textFor('Удалить практику', 'Delete practice'),
                 onPressed: _saving ? null : _delete,
@@ -305,6 +318,21 @@ class _PracticeEditorState extends State<PracticeEditor> {
             child: ListView(
               padding: Space.page,
               children: [
+                if (_personal || widget.practice?.isComposite == true)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: Space.m),
+                    child: Text(
+                      widget.practice == null
+                          ? context.textFor(
+                              'Личную практику можно собрать из разных наборов и использовать в нескольких расписаниях.',
+                              'Combine practices from different sets and reuse this personal composite in multiple schedules.',
+                            )
+                          : context.textFor(
+                              'Изменения применятся ко всем расписаниям этой практики.',
+                              'Changes apply to every schedule for this practice.',
+                            ),
+                    ),
+                  ),
                 SectionLabel(
                   context.textFor('Название', 'Name'),
                   padding: const EdgeInsets.only(bottom: Space.s),
@@ -370,7 +398,9 @@ class _PracticeEditorState extends State<PracticeEditor> {
                         ? null
                         : (value) => setState(() => _setId = value!),
                   ),
-                if (widget.practice == null && widget.catalog.isNotEmpty)
+                if (!_personal &&
+                    widget.practice == null &&
+                    widget.catalog.isNotEmpty)
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text(
@@ -388,18 +418,26 @@ class _PracticeEditorState extends State<PracticeEditor> {
                     value: _composite,
                     onChanged: _saving
                         ? null
-                        : (value) => setState(() => _composite = value),
+                        : (value) => setState(() {
+                            _composite = value;
+                            if (value) _mode = PracticeTimerMode.timer;
+                          }),
                   ),
                 if (_composite) ...[
                   SectionLabel(context.textFor('Этапы', 'Steps')),
                   for (var index = 0; index < _steps.length; index++)
                     _stepCard(index),
-                  if (!widget.catalog.values.any((p) => p.canBeStep))
+                  if (_members.isEmpty)
                     Text(
-                      context.textFor(
-                        'Сначала создайте практику с таймером.',
-                        'Create a timed practice first.',
-                      ),
+                      _personal
+                          ? context.textFor(
+                              'Сначала создайте обычную практику в другом наборе.',
+                              'Create a single practice in another set first.',
+                            )
+                          : context.textFor(
+                              'Сначала создайте практику с таймером.',
+                              'Create a timed practice first.',
+                            ),
                     )
                   else
                     OutlinedButton.icon(
@@ -414,62 +452,85 @@ class _PracticeEditorState extends State<PracticeEditor> {
                       'Each step earns its own points.',
                     ),
                   ),
-                ] else ...[
-                  SectionLabel(context.textFor('Таймер', 'Timer')),
-                  Sheet(
-                    padding: const EdgeInsets.symmetric(vertical: Space.xs),
-                    child: Column(
-                      children: [
-                        SwitchListTile(
-                          title: Text(context.textFor('Таймер', 'Timer')),
-                          subtitle: Text(
-                            context.textFor(
-                              _inUse
-                                  ? 'Таймер нужен для составной практики'
-                                  : 'Кнопка таймера на экране «Сегодня» и замер времени',
-                              _inUse
-                                  ? 'Required by a composite practice'
-                                  : 'A timer button on Today and measured time',
-                            ),
-                          ),
-                          value: _timed,
-                          onChanged: _saving || _inUse
-                              ? null
-                              : (value) => setState(() => _timed = value),
+                ],
+                SectionLabel(context.textFor('Таймер', 'Timer')),
+                Sheet(
+                  padding: const EdgeInsets.symmetric(vertical: Space.xs),
+                  child: Column(
+                    children: [
+                      RadioGroup<PracticeTimerMode>(
+                        groupValue: _mode,
+                        onChanged: (mode) {
+                          if (_saving || mode == null) return;
+                          FocusScope.of(context).unfocus();
+                          setState(() => _mode = mode);
+                        },
+                        child: Column(
+                          children: [
+                            for (final mode in PracticeTimerMode.values)
+                              RadioListTile<PracticeTimerMode>(
+                                dense: true,
+                                enabled: !_saving,
+                                value: mode,
+                                title: Text(switch (mode) {
+                                  PracticeTimerMode.none => context.textFor(
+                                    'Без таймера',
+                                    'No timer',
+                                  ),
+                                  PracticeTimerMode.timer => context.textFor(
+                                    'Обычный таймер',
+                                    'Regular timer',
+                                  ),
+                                  PracticeTimerMode.reminder => context.textFor(
+                                    'Напоминание',
+                                    'Reminder',
+                                  ),
+                                }),
+                              ),
+                          ],
                         ),
-                        if (_timed)
-                          SwitchListTile(
-                            title: Text(
-                              context.textFor(
-                                'Интервальные тики',
-                                'Interval ticks',
-                              ),
+                      ),
+                      if (!_composite && _timed)
+                        SwitchListTile(
+                          title: Text(
+                            context.textFor(
+                              'Интервальные тики',
+                              'Interval ticks',
                             ),
-                            value: _supportsTicks,
-                            onChanged: _saving
-                                ? null
-                                : (value) => setState(() {
-                                    _supportsTicks = value;
-                                    _ticksByDefault = value;
-                                  }),
                           ),
-                        if (_timed && _supportsTicks)
-                          SwitchListTile(
-                            title: Text(
-                              context.textFor(
-                                'Включать тики по умолчанию',
-                                'Enable ticks by default',
-                              ),
+                          value: _supportsTicks,
+                          onChanged: _saving
+                              ? null
+                              : (value) => setState(() {
+                                  _supportsTicks = value;
+                                  _ticksByDefault = value;
+                                }),
+                        ),
+                      if (!_composite && _timed && _supportsTicks)
+                        SwitchListTile(
+                          title: Text(
+                            context.textFor(
+                              'Включать тики по умолчанию',
+                              'Enable ticks by default',
                             ),
-                            value: _ticksByDefault,
-                            onChanged: _saving
-                                ? null
-                                : (value) =>
-                                      setState(() => _ticksByDefault = value),
                           ),
-                      ],
-                    ),
+                          value: _ticksByDefault,
+                          onChanged: _saving
+                              ? null
+                              : (value) =>
+                                    setState(() => _ticksByDefault = value),
+                        ),
+                    ],
                   ),
+                ),
+                if (_mode == PracticeTimerMode.reminder)
+                  ReminderFields(
+                    value: _reminder,
+                    onChanged: _saving
+                        ? null
+                        : (value) => setState(() => _reminder = value),
+                  ),
+                if (!_composite) ...[
                   SectionLabel(
                     context.textFor('Запись и очки', 'Logging and points'),
                   ),

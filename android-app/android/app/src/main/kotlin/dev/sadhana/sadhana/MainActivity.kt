@@ -30,7 +30,7 @@ class MainActivity : FlutterActivity() {
     private var documentPickerResult: MethodChannel.Result? = null
     private var notificationPermissionResult: MethodChannel.Result? = null
     private var openTodayPending = false
-    private var sessionPending: String? = null
+    private var sessionPending: Map<String, String?>? = null
     private val practiceTimer by lazy { PracticeTimer(applicationContext) }
     private val practiceAudio by lazy { PracticeAudio(applicationContext) }
     private val timerSounds by lazy { TimerSoundSettings(applicationContext) }
@@ -127,6 +127,27 @@ class MainActivity : FlutterActivity() {
                             "savePractice" -> database.savePractice(call).also {
                                 PracticeAlarmScheduler.refresh(this, database)
                             }
+                            "setPracticeReminder" -> {
+                                val enabled = requireNotNull(call.argument<Boolean>("enabled"))
+                                if (enabled && !WakeAlarm.canSchedule(this)) {
+                                    result.error("alarm_permission", null, null)
+                                    return@setMethodCallHandler
+                                }
+                                val id = requireNotNull(call.argument<String>("practiceId"))
+                                val reminder = requireNotNull(database.reminderFor(id)).copy(
+                                    startedAt = if (enabled) System.currentTimeMillis() else 0L
+                                )
+                                val db = database.writableDatabase
+                                db.beginTransaction()
+                                try {
+                                    database.saveReminder(reminder)
+                                    PracticeAlarmScheduler.refresh(this, database)
+                                    db.setTransactionSuccessful()
+                                } finally {
+                                    db.endTransaction()
+                                }
+                                reminder.toMap()
+                            }
                             "practiceAlarms" -> database.practiceAlarms().map { it.toMap() }
                             "savePracticeAlarm", "setPracticeAlarmEnabled", "deletePracticeAlarm" ->
                                 changePracticeAlarm(database, call)
@@ -146,7 +167,7 @@ class MainActivity : FlutterActivity() {
                             }
                             "setLastPracticeSet" -> {
                                 val id = requireNotNull(call.argument<String>("id"))
-                                require(id == DEFAULT_SET || database.setting("$SET_PREFIX$id") != null)
+                                require(id == DEFAULT_SET || id == SCHEDULE_SET || database.setting("$SET_PREFIX$id") != null)
                                 database.setSetting("last_practice_set", id)
                             }
                             "setTimerFocus" -> {
@@ -236,7 +257,8 @@ class MainActivity : FlutterActivity() {
                                 result.error("alarm_permission", null, null)
                                 return@setMethodCallHandler
                             }
-                            startTimer(requireNotNull(call.argument<String>("practiceId")), interval, wakeSeconds, russian, plan)
+                            startTimer(requireNotNull(call.argument<String>("practiceId")), interval, wakeSeconds,
+                                russian, plan, call.argument("alarmId"))
                             result.success(null)
                         }
                         "setWake" -> {
@@ -259,10 +281,10 @@ class MainActivity : FlutterActivity() {
                             restartTimerService()
                             result.success(null)
                         }
-                        "next", "completeStep" -> {
+                        "completeStep" -> {
                             check(!practiceTimer.paused())
                             val index = requireNotNull(call.argument<Int>("step"))
-                            if (practiceTimer.advance(index, skipped = call.method == "next")) {
+                            if (practiceTimer.advance(index)) {
                                 restartTimerService()
                             }
                             result.success(null)
@@ -396,6 +418,7 @@ class MainActivity : FlutterActivity() {
         when (call.method) {
             "savePracticeAlarm" -> {
                 val practices = requireNotNull(call.argument<List<Map<String, String>>>("practices"))
+                require(practices.size == 1)
                 database.savePracticeAlarm(PracticeAlarm(
                     id ?: UUID.randomUUID().toString(),
                     requireNotNull(call.argument<Int>("minute")),
@@ -434,7 +457,10 @@ class MainActivity : FlutterActivity() {
         PracticeAlarmScheduler.START_SESSION -> {
             stopService(Intent(this, PracticeAlarmService::class.java))
             getSystemService(android.app.NotificationManager::class.java).cancel(PracticeAlarmService.NOTIFICATION_ID)
-            sessionPending = intent.getStringExtra(PracticeAlarmScheduler.SESSION_ID)
+            sessionPending = mapOf(
+                "practiceId" to intent.getStringExtra(PracticeAlarmScheduler.SESSION_ID),
+                "alarmId" to intent.getStringExtra(PracticeAlarmScheduler.ALARM_ID)
+            )
             true
         }
         else -> false
@@ -530,7 +556,8 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun startTimer(practiceId: String, interval: Long?, wakeSeconds: Long?, russian: Boolean, plan: CompositePlan?) {
+    private fun startTimer(practiceId: String, interval: Long?, wakeSeconds: Long?, russian: Boolean,
+                           plan: CompositePlan?, alarmId: String?) {
         check(practiceTimer.session() == null)
         val startedAt = SystemClock.elapsedRealtime()
         require(interval == null || interval in 1..IntervalTickWave.MAX_INTERVAL_SECONDS)
@@ -538,7 +565,7 @@ class MainActivity : FlutterActivity() {
         val hasAudio = practiceAudio.paths(practiceId).isNotEmpty()
         WakeAlarm.cancel(this)
         try {
-            practiceTimer.start(practiceId, startedAt, wakeSeconds, plan)
+            practiceTimer.start(practiceId, startedAt, wakeSeconds, plan, alarmId)
             if (wakeSeconds != null) WakeAlarm.schedule(this, startedAt + wakeSeconds * 1_000L)
             if (interval != null || hasAudio || plan != null) {
                 val intent = IntervalTimerService.intent(this, startedAt, interval, russian, practiceId)

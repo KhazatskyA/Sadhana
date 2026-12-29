@@ -12,8 +12,12 @@ import 'rating_picker.dart';
 import 'step_ticks.dart';
 import 'ui.dart';
 
+String _clockText(int seconds) =>
+    '${(seconds ~/ 60).toString().padLeft(2, '0')}:'
+    '${(seconds % 60).toString().padLeft(2, '0')}';
+
 /// One step of a running session as the clock sees it: [open] steps last
-/// until completed or skipped. Both transitions keep the elapsed time.
+/// until the user taps Next. Earlier app versions also allowed explicit skips.
 class SessionStep {
   const SessionStep(
     this.seconds, {
@@ -110,6 +114,7 @@ class CompositeScreen extends StatefulWidget {
     required this.settingsFor,
     this.onPlanChanged,
     this.day,
+    this.alarmId,
     this.initialElapsed,
     this.autostart = false,
     super.key,
@@ -124,6 +129,7 @@ class CompositeScreen extends StatefulWidget {
   final TimerSettings Function(Practice) settingsFor;
   final ValueChanged<Practice>? onPlanChanged;
   final DateTime? day;
+  final String? alarmId;
   final int? initialElapsed;
 
   /// Starts the clock as soon as the screen opens (from the alarm).
@@ -133,10 +139,20 @@ class CompositeScreen extends StatefulWidget {
   State<CompositeScreen> createState() => _CompositeScreenState();
 }
 
-enum _StepAction { complete, skip }
-
-class _CompositeScreenState extends State<CompositeScreen>
+class _CompositeScreenState extends TimerPageState<CompositeScreen>
     with WidgetsBindingObserver {
+  @override
+  bool get timerRunning => _running;
+  // Do not let an incoming alarm discard an unsaved summary.
+  @override
+  bool get timerBusy => _busy || _draft != null;
+  @override
+  DiaryStore get timerStore => widget.store;
+
+  static final _timerButtonStyle = OutlinedButton.styleFrom(
+    padding: const EdgeInsets.symmetric(horizontal: Space.s),
+  );
+
   late Practice _practice = widget.practice;
   late List<SessionStep> _steps = [
     for (final step in _practice.steps)
@@ -153,7 +169,6 @@ class _CompositeScreenState extends State<CompositeScreen>
   bool _reading = false;
   Timer? _pulse;
   _SessionDraft? _draft;
-  ({int step, ModalRoute<dynamic> route})? _stepMenu;
 
   @override
   void initState() {
@@ -177,20 +192,26 @@ class _CompositeScreenState extends State<CompositeScreen>
 
   /// A session already running for this set takes over the screen.
   Future<void> _attach() async {
+    _busy = true;
+    final Map<Object?, Object?>? session;
     try {
-      final session = await widget.store.timerSession();
-      if (!mounted || _draft != null) return;
-      if (session != null && session['practiceId'] == _practice.id) {
-        setState(() => _running = true);
-        _apply(session);
-        _watch();
-      } else if (widget.autostart && session == null) {
-        await _start();
-      }
+      session = await widget.store.timerSession();
     } on PlatformException {
       // Preview stays; «Начать» reports a real problem.
+      return;
     } on MissingPluginException {
       // Widget tests run without the platform side.
+      return;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (!mounted) return;
+    if (session != null && session['practiceId'] == _practice.id) {
+      _running = true;
+      _apply(session);
+      _watch();
+    } else if (widget.autostart && session == null) {
+      await _start();
     }
   }
 
@@ -217,22 +238,18 @@ class _CompositeScreenState extends State<CompositeScreen>
   }
 
   Future<void> _poll() async {
-    if (_reading || _busy || !_running) return;
+    if (_reading || _busy || exiting || !_running) return;
     _reading = true;
     try {
       final session = await widget.store.timerSession();
-      if (!mounted || !_running || _busy) return;
+      if (!mounted || !_running || _busy || exiting) return;
       if (session == null) {
         // Finished elsewhere: nothing more to show.
-        _dismissStepMenu();
         Navigator.pop(context, true);
         return;
       }
       _apply(session);
       final position = sessionPosition(_steps, _elapsed);
-      if (_stepMenu != null && _stepMenu!.step != position.index) {
-        _dismissStepMenu();
-      }
       if (position.index == _steps.length) {
         // Wait for the final spoken message, with a fallback if Android
         // terminated playback or the speech engine failed to call back.
@@ -327,6 +344,7 @@ class _CompositeScreenState extends State<CompositeScreen>
     try {
       await widget.store.startTimer(
         practiceId: _practice.id,
+        alarmId: widget.alarmId,
         intervalSeconds: null,
         wakeSeconds: null,
         russian: context.russian,
@@ -350,90 +368,8 @@ class _CompositeScreenState extends State<CompositeScreen>
     }
   }
 
-  void _dismissStepMenu() {
-    final route = _stepMenu?.route;
-    if (route != null && route.isCurrent) route.navigator?.pop();
-  }
-
-  Future<void> _chooseStepAction(int index) async {
-    final practice = widget.catalog[_practice.steps[index].practiceId]!;
-    final open = _steps[index].open;
-    final action = await showModalBottomSheet<_StepAction>(
-      context: context,
-      showDragHandle: true,
-      useSafeArea: true,
-      isScrollControlled: true,
-      builder: (context) {
-        _stepMenu = (step: index, route: ModalRoute.of(context)!);
-        return SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: Space.page,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                PageHeading(context.practiceTitle(practice)),
-                const SizedBox(height: Space.s),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.check_circle_outline_rounded),
-                  title: OneLine(
-                    Text(
-                      open
-                          ? context.textFor('Завершить этап', 'Complete step')
-                          : context.textFor(
-                              'Завершить досрочно',
-                              'Finish early',
-                            ),
-                    ),
-                  ),
-                  subtitle: Text(
-                    context.textFor(
-                      'Засчитать этап с фактическим временем.',
-                      'Count the time spent on this step.',
-                    ),
-                  ),
-                  onTap: () => Navigator.pop(context, _StepAction.complete),
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.skip_next_rounded),
-                  title: OneLine(Text(context.textFor('Пропустить', 'Skip'))),
-                  subtitle: Text(
-                    context.textFor(
-                      'Этап останется в итогах без галочки.',
-                      'The step will be unchecked in the summary.',
-                    ),
-                  ),
-                  onTap: () => Navigator.pop(context, _StepAction.skip),
-                ),
-                const SizedBox(height: Space.s),
-                OutlinedButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text(context.textFor('Отмена', 'Cancel')),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-    _stepMenu = null;
-    if (!mounted ||
-        action == null ||
-        _paused ||
-        !_running ||
-        sessionPosition(_steps, _elapsed).index != index) {
-      return;
-    }
-    await _control(
-      action == _StepAction.complete ? 'completeStep' : 'next',
-      step: index,
-    );
-  }
-
   Future<void> _control(String method, {int? step}) async {
-    if (_busy || !_running) return;
+    if (_busy || exiting || !_running) return;
     setState(() => _busy = true);
     try {
       await widget.store.timerControl(method, step: step);
@@ -448,7 +384,7 @@ class _CompositeScreenState extends State<CompositeScreen>
 
   /// Stops the clock and prepares the measured steps for review.
   Future<void> _finish() async {
-    if (!_running || _busy) return;
+    if (!_running || _busy || exiting) return;
     setState(() => _busy = true);
     try {
       final session = await widget.store.timerSession();
@@ -526,10 +462,15 @@ class _CompositeScreenState extends State<CompositeScreen>
     }
     final updatedPlan = steps == null ? null : _practice.withSteps(steps);
     try {
-      await widget.store.saveComposite(_practice.id, [
-        for (final item in selected)
-          item.toRow(draft.day, measured: draft.measured),
-      ], updatedPlan: updatedPlan);
+      await widget.store.saveComposite(
+        _practice.id,
+        [
+          for (final item in selected)
+            item.toRow(draft.day, measured: draft.measured),
+        ],
+        updatedPlan: updatedPlan,
+        alarmId: widget.alarmId,
+      );
     } catch (error) {
       if (!mounted) return;
       setState(() => _busy = false);
@@ -564,54 +505,47 @@ class _CompositeScreenState extends State<CompositeScreen>
     final position = running ? sessionPosition(_steps, _elapsed) : null;
     final current = position?.index;
     final canAdvance =
-        !_busy && !_paused && current != null && current < _steps.length;
+        !_busy &&
+        !exiting &&
+        !_paused &&
+        current != null &&
+        current < _steps.length;
     return PopScope(
-      // While the clock runs, leaving the screen keeps the session going.
-      canPop: !_busy,
+      canPop: !running && !_busy,
+      onPopInvokedWithResult: onTimerPop,
       child: Scaffold(
-        appBar: AppBar(
-          title: title,
-          actions: [
-            if (running)
-              TextButton(
-                onPressed: _busy ? null : _confirmFinish,
-                child: Text(context.textFor('Завершить', 'Finish')),
-              ),
-            const SizedBox(width: Space.xs),
-          ],
-        ),
+        appBar: AppBar(title: title),
         bottomNavigationBar: BottomActionBar(
-          above:
-              current != null && current < _steps.length && _steps[current].open
-              ? FilledButton.icon(
-                  onPressed: canAdvance
-                      ? () => _control('completeStep', step: current)
-                      : null,
-                  icon: const Icon(Icons.check_rounded),
-                  label: Text(context.textFor('Выполнено', 'Done')),
+          leading: running
+              ? IconButton.outlined(
+                  tooltip: _paused
+                      ? context.textFor('Продолжить', 'Resume')
+                      : context.textFor('Пауза', 'Pause'),
+                  style: IconButton.styleFrom(fixedSize: const Size.square(52)),
+                  onPressed: _busy || exiting
+                      ? null
+                      : () => _control(_paused ? 'resume' : 'pause'),
+                  icon: Icon(
+                    _paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                  ),
                 )
               : null,
           children: running
               ? [
                   OutlinedButton.icon(
-                    onPressed: _busy
-                        ? null
-                        : () => _control(_paused ? 'resume' : 'pause'),
-                    icon: Icon(
-                      _paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
-                    ),
-                    label: Text(
-                      _paused
-                          ? context.textFor('Продолжить', 'Resume')
-                          : context.textFor('Пауза', 'Pause'),
-                    ),
-                  ),
-                  OutlinedButton.icon(
+                    style: _timerButtonStyle,
                     onPressed: canAdvance
-                        ? () => _chooseStepAction(current)
+                        ? () => _control('completeStep', step: current)
                         : null,
                     icon: const Icon(Icons.skip_next_rounded),
-                    label: Text(context.textFor('Дальше', 'Next')),
+                    label: OneLine(Text(context.textFor('Дальше', 'Next'))),
+                  ),
+                  OutlinedButton(
+                    style: _timerButtonStyle,
+                    onPressed: _busy || exiting ? null : _confirmFinish,
+                    child: OneLine(
+                      Text(context.textFor('Завершить', 'Finish')),
+                    ),
                   ),
                 ]
               : [
@@ -707,8 +641,6 @@ class _CompositeScreenState extends State<CompositeScreen>
     final remaining = over || step.open
         ? into
         : math.max(0, step.seconds - into);
-    final clock =
-        '${(remaining ~/ 60).toString().padLeft(2, '0')}:${(remaining % 60).toString().padLeft(2, '0')}';
     final member = widget.catalog[_practice.steps[current].practiceId]!;
     final next = current + 1 < _practice.steps.length
         ? widget.catalog[_practice.steps[current + 1].practiceId]
@@ -742,7 +674,7 @@ class _CompositeScreenState extends State<CompositeScreen>
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  FittedBox(child: HandNumber(clock, size: 60)),
+                  FittedBox(child: HandNumber(_clockText(remaining), size: 60)),
                   Text(
                     step.open
                         ? context.textFor('по готовности', 'until done')
@@ -1001,9 +933,9 @@ class _PlanRow extends StatelessWidget {
           ),
           const SizedBox(width: Space.xs),
           Text(
-            state == _RowState.skipped
-                ? context.textFor('Пропущено', 'Skipped')
-                : seconds == 0 && state != _RowState.done
+            state == _RowState.done || state == _RowState.skipped
+                ? _clockText(seconds)
+                : seconds == 0
                 ? context.textFor('по готовности', 'until done')
                 : context.minutesText(roundedMinutes(seconds)),
             style: theme.textTheme.bodyMedium?.copyWith(color: color),
@@ -1101,6 +1033,7 @@ class _StepSheetState extends State<_StepSheet> {
               time: _startTime,
               onChanged: (time) => setState(() => _startTime = time),
             ),
+            const SizedBox(height: Space.s),
             NumberPickerField(
               label: context.textFor('Длительность', 'Duration'),
               value: _minutes,

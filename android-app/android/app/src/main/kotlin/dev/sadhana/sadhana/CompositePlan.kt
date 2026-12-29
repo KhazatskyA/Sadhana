@@ -8,6 +8,7 @@ internal class CompositePlan(val russian: Boolean, val steps: List<Step>) {
     /**
      * An [open] step has no length: it lasts until the person moves on. A step
      * cut short by «Дальше» keeps the seconds it actually took, possibly 0.
+     * [skipped] preserves explicit skips in sessions started by older versions.
      */
     data class Step(
         val id: String, val title: String, val seconds: Int, val interval: Long?,
@@ -42,19 +43,19 @@ internal class CompositePlan(val russian: Boolean, val steps: List<Step>) {
         }
         val name = steps[index].title
         if (steps[index].open) {
-            return if (russian) "Начинаем практику «$name». Когда закончите, нажмите «Выполнено». Для пропуска нажмите «Дальше» и выберите «Пропустить»."
-                else "Starting $name. Tap Done when finished. To skip, tap Next and choose Skip."
+            return if (russian) "Начинаем практику «$name». Когда закончите, нажмите «Дальше»."
+                else "Starting $name. Tap Next when finished."
         }
         return if (russian) "Начинаем практику «$name»." else "Starting $name."
     }
 
     /** Ignore a late tap if the timer has already moved on to the next step. */
-    fun advance(elapsed: Long, expectedIndex: Int, skipped: Boolean): CompositePlan {
+    fun advance(elapsed: Long, expectedIndex: Int): CompositePlan {
         val (index, offset) = position(elapsed)
         if (index != expectedIndex || index >= steps.size) return this
         val taken = (elapsed - offset).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
         return CompositePlan(russian, steps.mapIndexed { i, step ->
-            if (i == index) step.copy(seconds = taken, open = false, skipped = skipped) else step
+            if (i == index) step.copy(seconds = taken, open = false) else step
         })
     }
 

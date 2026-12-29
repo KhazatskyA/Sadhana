@@ -116,7 +116,7 @@ internal class DiaryBackup(private val database: DiaryDatabase) {
                     if (cursor.getType(index) !in Cursor.FIELD_TYPE_INTEGER..Cursor.FIELD_TYPE_FLOAT) return null
                     values.put(column, cursor.getDouble(index).takeIf { it.isFinite() } ?: return null)
                 }
-                "comment", "unit_label", "composite_id", "run_id" -> {
+                "comment", "unit_label", "composite_id", "run_id", "alarm_id" -> {
                     if (cursor.isNull(index)) continue
                     values.put(column, cursor.text(index) ?: return null)
                 }
@@ -155,7 +155,7 @@ internal class DiaryBackup(private val database: DiaryDatabase) {
 
     private fun validSetting(key: String, value: String): Boolean = when {
         key == "language" -> value == "ru" || value == "en"
-        key == "last_practice_set" -> value.isNotBlank() && value != SCHEDULE_SET
+        key == "last_practice_set" -> value.isNotBlank()
         key == "timer_focus" -> value == "minutes" || value == "seconds"
         key == "theme" -> value == "system" || value == "light" || value == "dark"
         key == "interval" -> value.toLongOrNull()?.let { it > 0 } == true
@@ -164,6 +164,8 @@ internal class DiaryBackup(private val database: DiaryDatabase) {
         key.startsWith(SET_UID_PREFIX) -> setUidPattern.matches(value)
         key.startsWith(SET_PREFIX) -> readSet(key.removePrefix(SET_PREFIX), value) != null
         key.startsWith("practice:") -> readPractice(key.removePrefix("practice:"), value) != null
+        key.startsWith(PracticeReminder.PREFIX) ->
+            PracticeReminder.read(key.removePrefix(PracticeReminder.PREFIX), value) != null
         key.startsWith(PracticeAlarm.PREFIX) ->
             PracticeAlarm.read(key.removePrefix(PracticeAlarm.PREFIX), value) != null
         key.startsWith(REGULARITY_SCHEDULE_PREFIX) ->
@@ -181,7 +183,7 @@ internal class DiaryBackup(private val database: DiaryDatabase) {
         val requiredEntryColumns = setOf("id", "practice_id", "day", "saved_at", "rating")
         val entryColumns = requiredEntryColumns +
             listOf("offset_minutes", "measured", "duration_seconds", "distance_km", "comment",
-                "quantity", "unit_label", "composite_id", "run_id", "start_minute")
+                "quantity", "unit_label", "composite_id", "run_id", "start_minute", "alarm_id")
         val preferenceColumns = mapOf(
             "active" to listOf("id"),
             "settings" to listOf("key", "value")

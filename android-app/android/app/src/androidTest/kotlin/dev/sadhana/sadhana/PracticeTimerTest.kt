@@ -42,7 +42,8 @@ class PracticeTimerTest : InstrumentationTestCase() {
             CompositePlan.Step("kirtan", "Киртан", 60, null),
             CompositePlan.Step("lesson_4", "Четвёртый урок", 180, 30)
         ))
-        timer().start("custom_plan", start, plan = plan)
+        timer().start("custom_plan", start, plan = plan, alarmId = "evening")
+        assertEquals("evening", timer().session()!!["alarmId"])
         elapsedRealtime += 65_000
         val restored = timer().plan()!!
         assertEquals(plan.steps, restored.steps)
@@ -61,17 +62,17 @@ class PracticeTimerTest : InstrumentationTestCase() {
     }
 
     // JSON serialization uses the Android implementation of org.json.
-    fun testSkippedOpenStepSurvivesSerialization() {
+    fun testNextPreservesEarlierSkipsAndCompletesTheOpenStep() {
         val first = CompositePlan.Step("a", "Киртан", 60, null)
         val open = CompositePlan.Step("c", "Свадхьяя", 0, null, open = true)
-        val plan = CompositePlan(true, listOf(first, open, first))
+        val plan = CompositePlan(true, listOf(first.copy(skipped = true), open, first))
         timer().start("custom_plan", elapsedRealtime, plan = plan)
         elapsedRealtime += 100_000
-        assertTrue(timer().advance(1, skipped = true))
+        assertTrue(timer().advance(1))
         val restored = timer().plan()!!
-        assertEquals(plan.advance(100, 1, skipped = true).steps, restored.steps)
+        assertEquals(plan.advance(100, 1).steps, restored.steps)
         val steps = timer().session()!!["steps"] as List<*>
-        assertEquals(listOf(false, true, false), steps.map { (it as Map<*, *>)["skipped"] })
+        assertEquals(listOf(true, false, false), steps.map { (it as Map<*, *>)["skipped"] })
     }
 
     fun testOlderSessionsDefaultToNoSkips() {

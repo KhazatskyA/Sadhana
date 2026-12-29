@@ -108,6 +108,8 @@ class DiaryHome extends StatefulWidget {
 class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
   DiaryTab _tab = DiaryTab.today;
   late final Set<String> _active = {...widget.preferences.active};
+  final _pendingReminders = <String>{};
+  bool _exactAllowed = true;
   late final _timerSettings = {...widget.preferences.timerSettings};
   late final _audioFiles = ValueNotifier(widget.preferences.audioFiles);
   late final _formulas = {...widget.preferences.formulas};
@@ -125,8 +127,7 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
   late String? _expandedPracticeSet = widget.preferences.lastPracticeSet;
   Timer? _dateCheck;
   int _alarmOpens = 0;
-  bool _timerMayBeDetached = false;
-  bool _compositeOpen = false;
+  GlobalKey<TimerPageState>? _timerPage;
 
   @override
   void initState() {
@@ -137,6 +138,7 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
       if (call.method == 'openToday') await _openTodayFromAlarm();
     });
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      unawaited(_checkReminders());
       await _loadAlarms();
       if (!await _openTodayFromAlarm() && mounted && _alarmOpens == 0) {
         await _restoreTimer();
@@ -157,14 +159,11 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
     }
   }
 
-  /// Reminders from before the schedule (any practices, not one session)
-  /// become sessions of those practices.
+  /// Only legacy multi-practice alarms need a personal composite.
   Future<void> _migrateAlarms() async {
     for (final alarm in _alarms) {
       final ids = alarm.practiceIds;
-      if (ids.length == 1 && _catalog[ids.single]?.isComposite == true) {
-        continue;
-      }
+      if (ids.length <= 1) continue;
       final steps = <PracticeStep>[];
       for (final id in ids) {
         final practice = _catalog[id];
@@ -208,6 +207,7 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() {
         _catalog[saved.id] = saved;
+        _active.add(saved.id);
         _alarms = alarms;
       });
     }
@@ -218,65 +218,57 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
       'consumeStartSession',
     );
     if (!mounted) return false;
-    final practice = session is String ? _catalog[session] : null;
-    if (practice != null && practice.isComposite) {
-      _alarmOpens++;
-      Navigator.of(context).popUntil((route) => route.isFirst);
-      setState(() {
-        _tab = DiaryTab.today;
-        _showYesterday = false;
-      });
-      await _openComposite(practice, manual: false, autostart: true);
-      return true;
-    }
+    final practice = _catalog[session is Map ? session['practiceId'] : session];
+    final alarmId = session is Map ? session['alarmId'] as String? : null;
     final openToday = await PracticeAlarmStore.navigation.invokeMethod<bool>(
       'consumeOpenToday',
     );
-    if (!mounted || openToday != true) return false;
-    if (_compositeOpen) return true;
+    final start = practice != null && !practice.archived;
+    if (!mounted || (!start && openToday != true)) return false;
     _alarmOpens++;
-    _timerMayBeDetached = true;
+
+    // popUntil bypasses PopScope. Let the timer handle the exit first.
+    final page = _timerPage;
+    if (page != null) {
+      final state = page.currentState;
+      if (state == null || !await state.requestExit() || !mounted) return true;
+    } else if (await _restoreTimer()) {
+      // An alarm may have launched the app with a timer already running.
+      return true;
+    }
+    if (!mounted || _timerPage != null) return true;
     Navigator.of(context).popUntil((route) => route.isFirst);
     setState(() {
       _tab = DiaryTab.today;
       _showYesterday = false;
     });
     _updateDay();
+    if (start) {
+      await _launchPractice(practice, alarmId: alarmId, autostart: true);
+    }
     return true;
   }
 
-  Future<void> _restoreTimer() => _openTimer();
-
-  Future<void> _openTimer([Practice? selected]) async {
+  Future<bool> _restoreTimer() async {
     try {
       final alarmOpens = _alarmOpens;
-      final session = selected == null || _timerMayBeDetached
-          ? await widget.store.timerSession()
-          : null;
-      if (!mounted || alarmOpens != _alarmOpens) return;
-      _timerMayBeDetached = false;
-      final practice = session == null
-          ? selected
-          : _catalog[session['practiceId']];
-      if (practice != null && practice.isComposite) {
-        await _openComposite(
+      final session = await widget.store.timerSession();
+      if (!mounted || alarmOpens != _alarmOpens || _timerPage != null) {
+        return true;
+      }
+      if (session == null) return false;
+      final practice = _catalog[session['practiceId']];
+      if (practice != null) {
+        await _launchPractice(
           practice,
-          manual: false,
-          initialElapsed: session?['elapsed'] as int?,
-        );
-      } else if (practice != null) {
-        await _startTimer(
-          practice,
-          resuming: session != null,
-          initialElapsed: session?['elapsed'] as int? ?? 0,
-          sessionWake: session == null
-              ? null
-              : (seconds: session['wakeSeconds'] as int?),
+          session: session,
+          alarmId: session['alarmId'] as String?,
         );
       }
     } catch (error) {
       if (mounted) showStorageError(context, error);
     }
+    return true;
   }
 
   @override
@@ -290,7 +282,52 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _updateDay();
+    if (state == AppLifecycleState.resumed) {
+      _updateDay();
+      unawaited(_checkReminders());
+    }
+  }
+
+  Future<void> _checkReminders() async {
+    if (!_catalog.values.any((p) => p.reminder?.enabled == true)) return;
+    try {
+      final permissions = await const PracticeAlarmStore().permissions(
+        context.russian,
+      );
+      if (mounted) setState(() => _exactAllowed = permissions.exact);
+    } on PlatformException {
+      // Saving the reminder also checks exact alarm access.
+    }
+  }
+
+  Future<void> _toggleReminder(
+    Practice practice, {
+    bool startOnly = false,
+  }) async {
+    final id = practice.id;
+    final reminder = _catalog[id]?.reminder;
+    if (reminder == null || _pendingReminders.contains(id)) return;
+    final running = reminder.enabled && _exactAllowed;
+    if (running && startOnly) return;
+    setState(() => _pendingReminders.add(id));
+    try {
+      final result = await widget.store.setPracticeReminder(id, !running);
+      if (!mounted) return;
+      setState(() {
+        _catalog[id] = _catalog[id]!.withReminder(result);
+        if (result.enabled) _exactAllowed = true;
+      });
+    } on PlatformException catch (error) {
+      if (!mounted) return;
+      if (error.code == 'alarm_permission') {
+        setState(() => _exactAllowed = false);
+        await requestAlarmPermission(context, widget.store, reminder: true);
+      } else {
+        showStorageError(context, error);
+      }
+    } finally {
+      if (mounted) setState(() => _pendingReminders.remove(id));
+    }
   }
 
   void _updateDay() {
@@ -391,6 +428,26 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
     ),
   );
 
+  Future<Practice> _savePractice(Practice changes) async {
+    final saved = await widget.store.savePractice(changes);
+    if (mounted) {
+      setState(() {
+        if (saved.isComposite ||
+            (_catalog[saved.id]?.archived != saved.archived &&
+                changes.id.isNotEmpty)) {
+          _progress = widget.store.progress(_day);
+        }
+        _catalog[saved.id] = saved;
+        if (saved.archived) {
+          _active.remove(saved.id);
+        } else if (changes.id.isEmpty) {
+          _active.add(saved.id);
+        }
+      });
+    }
+    return saved;
+  }
+
   Future<void> _showCatalog() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
@@ -431,25 +488,8 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
                 }
               });
             },
-            onPracticeSaved: (changes) async {
-              final saved = await widget.store.savePractice(changes);
-              if (mounted) {
-                setState(() {
-                  if (saved.isComposite ||
-                      (_catalog[saved.id]?.archived != saved.archived &&
-                          changes.id.isNotEmpty)) {
-                    _progress = widget.store.progress(_day);
-                  }
-                  _catalog[saved.id] = saved;
-                  if (saved.archived) {
-                    _active.remove(saved.id);
-                  } else if (changes.id.isEmpty) {
-                    _active.add(saved.id);
-                  }
-                });
-              }
-              return saved;
-            },
+            onPracticeSaved: _savePractice,
+            onLaunch: _launchPractice,
             onChange: (id, active) async {
               await widget.store.setActive(id, active);
               if (!mounted) return;
@@ -474,28 +514,30 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
       MaterialPageRoute(
         builder: (_) => SessionEditor(
           session: session,
+          onPracticeSaved: _savePractice,
           audioButton: _audioButton,
           sets: _sets,
           settingsFor: _settingsFor,
           catalog: _catalog,
-          store: widget.store,
         ),
       ),
     );
     if (!mounted || edit == null) return;
     setState(() {
-      if (edit.practice case final practice?) _catalog[practice.id] = practice;
-      if (edit.alarms case final alarms?) _alarms = alarms;
+      _alarms = edit.alarms;
       _progress = widget.store.progress(_day);
     });
     if (edit.start && edit.practice != null) {
-      await _openComposite(edit.practice!, manual: false, autostart: true);
+      await _launchPractice(
+        edit.practice!,
+        alarmId: session?.alarm.id,
+        autostart: true,
+      );
     }
   }
 
   Future<void> _switchSession(ScheduledSession session, bool on) async {
     final alarm = session.alarm;
-    if (alarm == null) return _editSession(session);
     try {
       final alarms = await const PracticeAlarmStore().change(
         'setPracticeAlarmEnabled',
@@ -535,14 +577,76 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
     context,
   ).push<void>(MaterialPageRoute(builder: (_) => const SoundSettingsScreen()));
 
+  Future<R?> _pushTimerPage<R extends Object>(
+    Widget Function(Key) build,
+  ) async {
+    if (_timerPage != null) return null;
+    final key = GlobalKey<TimerPageState>();
+    _timerPage = key;
+    try {
+      return await Navigator.of(
+        context,
+      ).push<R>(MaterialPageRoute(builder: (_) => build(key)));
+    } finally {
+      _timerPage = null;
+    }
+  }
+
+  Future<void> _launchPractice(
+    Practice practice, {
+    String? alarmId,
+    bool autostart = false,
+    bool manual = false,
+    DateTime? day,
+    Map<Object?, Object?>? session,
+  }) async {
+    if (session == null && !manual && practice.reminder != null) {
+      await _toggleReminder(practice, startOnly: true);
+      return;
+    }
+    final elapsed = session?['elapsed'] as int?;
+    if (practice.isComposite) {
+      await _openComposite(
+        practice,
+        manual: manual || (session == null && !practice.hasTimer),
+        day: day,
+        alarmId: alarmId,
+        initialElapsed: elapsed,
+        autostart: autostart,
+      );
+    } else if (manual || (session == null && !practice.hasTimer)) {
+      if (await editEntry(
+            context,
+            widget.store,
+            practice,
+            newEntryDay: day,
+            alarmId: alarmId,
+          ) &&
+          mounted) {
+        _refresh();
+      }
+    } else {
+      await _startTimer(
+        practice,
+        alarmId: alarmId,
+        autostart: autostart,
+        resuming: session != null,
+        initialElapsed: elapsed ?? 0,
+        sessionWake: session == null
+            ? null
+            : (seconds: session['wakeSeconds'] as int?),
+      );
+    }
+  }
+
   Future<void> _openComposite(
     Practice practice, {
     required bool manual,
+    String? alarmId,
     DateTime? day,
     int? initialElapsed,
     bool autostart = false,
   }) async {
-    if (_compositeOpen) return;
     if (practice.steps.any(
       (step) => _catalog[step.practiceId]?.canBeSessionStep != true,
     )) {
@@ -558,73 +662,58 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
       );
       return;
     }
-    _compositeOpen = true;
-    try {
-      final saved = await Navigator.of(context).push<bool>(
-        MaterialPageRoute(
-          builder: (_) => CompositeScreen(
-            practice: practice,
-            catalog: _catalog,
-            store: widget.store,
-            manual: manual,
-            day: day,
-            initialElapsed: initialElapsed,
-            autostart: autostart,
-            onPlanChanged: (practice) =>
-                setState(() => _catalog[practice.id] = practice),
-            settingsFor: _settingsFor,
-          ),
-        ),
-      );
-      if (mounted && saved == true) _refresh();
-    } finally {
-      _compositeOpen = false;
-    }
-  }
-
-  Future<void> _newEntry(Practice practice, {DateTime? day}) async {
-    if (practice.isComposite) {
-      return _openComposite(practice, manual: true, day: day);
-    }
-    if (await editEntry(context, widget.store, practice, newEntryDay: day) &&
-        mounted) {
-      _refresh();
-    }
+    final saved = await _pushTimerPage<bool>(
+      (key) => CompositeScreen(
+        key: key,
+        practice: practice,
+        catalog: _catalog,
+        store: widget.store,
+        manual: manual,
+        alarmId: alarmId,
+        day: day,
+        initialElapsed: initialElapsed,
+        autostart: autostart,
+        onPlanChanged: (practice) =>
+            setState(() => _catalog[practice.id] = practice),
+        settingsFor: _settingsFor,
+      ),
+    );
+    if (mounted && saved == true) _refresh();
   }
 
   Future<void> _startTimer(
     Practice practice, {
     bool resuming = false,
+    String? alarmId,
+    bool autostart = false,
     int initialElapsed = 0,
     ({int? seconds})? sessionWake,
   }) async {
-    final alarmOpens = _alarmOpens;
-    final measurement = await Navigator.of(context)
-        .push<({int minutes, DateTime started})>(
-          MaterialPageRoute(
-            builder: (context) => TimerScreen(
-              resuming: resuming,
-              initialElapsed: initialElapsed,
-              sessionWake: sessionWake,
-              preserveSessionOnDispose: () => alarmOpens != _alarmOpens,
-              practice: practice,
-              store: widget.store,
-              settings: _settingsFor(practice),
-              focus: _timerFocus,
-              onFocusChanged: (focus) => _timerFocus = focus,
-              onSettingsChanged: (settings) =>
-                  _timerSettings[practice.id] = settings,
-              audioNames: _audioFiles.value[practice.id] ?? const [],
-              onAudioChanged: (names) => _updateAudio(practice.id, names),
-            ),
-          ),
-        );
+    final measurement = await _pushTimerPage<({int minutes, DateTime started})>(
+      (key) => TimerScreen(
+        key: key,
+        resuming: resuming,
+        alarmId: alarmId,
+        autostart: autostart,
+        initialElapsed: initialElapsed,
+        sessionWake: sessionWake,
+        practice: practice,
+        store: widget.store,
+        settings: _settingsFor(practice),
+        focus: _timerFocus,
+        onFocusChanged: (focus) => _timerFocus = focus,
+        onSettingsChanged: (settings) => _timerSettings[practice.id] = settings,
+        audioNames: _audioFiles.value[practice.id] ?? const [],
+        onAudioChanged: (names) => _updateAudio(practice.id, names),
+      ),
+    );
     if (measurement == null || !mounted) return;
     if (await editEntry(
           context,
           widget.store,
           practice,
           measuredMinutes: measurement.minutes,
+          alarmId: alarmId,
           started: measurement.started,
         ) &&
         mounted) {
@@ -767,9 +856,15 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
                 expandedSet: _expandedPracticeSet,
                 onExpandSet: _expandPracticeSet,
                 onCatalog: _showCatalog,
-                onNew: (practice) =>
-                    _newEntry(practice, day: isYesterday ? day : null),
-                onTimer: _openTimer,
+                pendingReminders: _pendingReminders,
+                exactAllowed: _exactAllowed,
+                onReminder: _toggleReminder,
+                onNew: (practice) => _launchPractice(
+                  practice,
+                  manual: true,
+                  day: isYesterday ? day : null,
+                ),
+                onTimer: _launchPractice,
                 onPracticeEntries: _showPracticeEntries,
                 onEntry: _showEntry,
                 sessions: [
@@ -781,9 +876,12 @@ class _DiaryHomeState extends State<DiaryHome> with WidgetsBindingObserver {
                   if (!_folded.remove(section)) _folded.add(section);
                 }),
                 onSchedule: () => setState(() => _tab = DiaryTab.schedule),
-                onSession: (practice) => isYesterday
-                    ? _openComposite(practice, manual: true, day: day)
-                    : _openComposite(practice, manual: false),
+                onSession: (session, manual) => _launchPractice(
+                  session.practice,
+                  alarmId: session.alarm.id,
+                  manual: isYesterday || manual,
+                  day: isYesterday ? day : null,
+                ),
                 onHistory: _showHistory,
               );
             },

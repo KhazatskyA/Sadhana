@@ -5,11 +5,11 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import 'dial.dart';
-import 'number_picker.dart';
+import 'practice_editor.dart';
+import 'practice_picker.dart';
 import 'diary.dart';
 import 'sound_settings.dart';
 import 'ui.dart';
-import 'step_ticks.dart';
 
 class PracticeAlarmStore {
   const PracticeAlarmStore();
@@ -47,7 +47,7 @@ class PracticeAlarm {
       enabled = row['enabled'] as bool,
       ringMinutes = row['ringMinutes'] as int? ?? _defaultRingMinutes,
       sound = row['sound'] as String? ?? practiceFinishSounds.first.id,
-      _practiceIds = row['practiceIds'] as List<Object?>;
+      practiceIds = (row['practiceIds'] as List<Object?>).cast<String>();
 
   final String id;
   final int minute;
@@ -55,15 +55,7 @@ class PracticeAlarm {
   final bool enabled;
   final int ringMinutes;
   final String sound;
-  final List<Object?> _practiceIds;
-
-  List<String> get practiceIds => _practiceIds.cast<String>();
-
-  Iterable<Practice> practices(Map<String, Practice> catalog) => _practiceIds
-      .map((id) => catalog[id])
-      .whereType<Practice>()
-      .where((practice) => !practice.archived)
-      .compositesFirst;
+  final List<String> practiceIds;
 }
 
 const _everyDay = 127;
@@ -81,36 +73,35 @@ String _daysLabel(BuildContext context, int weekdays) => weekdays == _everyDay
             ).format(_monday.add(Duration(days: index))),
       ].join(', ');
 
-/// A session on the schedule: a set of practices in a row and the alarm
-/// that starts it. A set without an alarm is kept, switched off.
+/// Each alarm is a separate occurrence, even for the same practice.
 class ScheduledSession {
   const ScheduledSession(this.practice, this.alarm);
 
   final Practice practice;
-  final PracticeAlarm? alarm;
+  final PracticeAlarm alarm;
 
-  bool get enabled => alarm?.enabled ?? false;
-  int? get minute => alarm?.minute;
+  bool get enabled => alarm.enabled;
+  int get minute => alarm.minute;
 
   bool isOn(DateTime day) =>
-      enabled && alarm!.weekdays & (1 << (day.weekday - 1)) != 0;
+      enabled && alarm.weekdays & (1 << (day.weekday - 1)) != 0;
 }
 
 List<ScheduledSession> scheduledSessions(
   Map<String, Practice> catalog,
   List<PracticeAlarm> alarms,
 ) {
-  final sessions = [
-    for (final practice in catalog.values)
-      if (practice.isComposite && !practice.archived)
-        ScheduledSession(
-          practice,
-          alarms
-              .where((alarm) => alarm.practiceIds.contains(practice.id))
-              .firstOrNull,
-        ),
-  ];
-  sessions.sort((a, b) => (a.minute ?? 24 * 60).compareTo(b.minute ?? 24 * 60));
+  final sessions = <ScheduledSession>[];
+  for (final alarm in alarms) {
+    final practice = catalog[alarm.practiceIds.singleOrNull];
+    if (practice != null && !practice.archived) {
+      sessions.add(ScheduledSession(practice, alarm));
+    }
+  }
+  sessions.sort((a, b) {
+    final time = a.minute.compareTo(b.minute);
+    return time != 0 ? time : a.alarm.id.compareTo(b.alarm.id);
+  });
   return sessions;
 }
 
@@ -320,10 +311,8 @@ class _ScheduleScreenState extends State<ScheduleScreen>
                   'Nothing scheduled yet',
                 ),
                 detail: context.textFor(
-                  'Соберите занятие из нескольких практик и поставьте ему время. '
-                      'Будильник позовёт, а голос проведёт по практикам.',
-                  'Put a few practices together and give them a time. The alarm '
-                      'calls you and a voice leads you through them.',
+                  'Выберите обычную или составную практику и настройте дни и время. Для одной практики можно добавить несколько расписаний.',
+                  'Choose a practice or a composite and set the days and time. You can schedule the same practice more than once.',
                 ),
               )
             else
@@ -436,7 +425,7 @@ class _SessionCard extends StatelessWidget {
             children: [
               Opacity(
                 opacity: muted ? 0.55 : 1,
-                child: TimeRing(minute: alarm?.minute),
+                child: TimeRing(minute: alarm.minute),
               ),
               const SizedBox(width: Space.m),
               Expanded(
@@ -453,11 +442,8 @@ class _SessionCard extends StatelessWidget {
                     ),
                     Text(
                       [
-                        alarm == null
-                            ? context.textFor('без будильника', 'no alarm')
-                            : _daysLabel(context, alarm.weekdays),
-                        if (alarm != null && !alarm.enabled)
-                          context.textFor('выключено', 'off'),
+                        _daysLabel(context, alarm.weekdays),
+                        if (!alarm.enabled) context.textFor('выключено', 'off'),
                         if (minutes > 0) context.minutesText(minutes),
                       ].join(' · '),
                       maxLines: 1,
@@ -466,12 +452,13 @@ class _SessionCard extends StatelessWidget {
                         color: colors.onSurfaceVariant,
                       ),
                     ),
-                    Text(
-                      sessionSteps(context, session.practice, catalog),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall,
-                    ),
+                    if (session.practice.isComposite)
+                      Text(
+                        sessionSteps(context, session.practice, catalog),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall,
+                      ),
                   ],
                 ),
               ),
@@ -484,139 +471,21 @@ class _SessionCard extends StatelessWidget {
   }
 }
 
-class _SessionPracticePicker extends StatefulWidget {
-  const _SessionPracticePicker({
-    required this.groups,
-    required this.sets,
-    required this.initialSet,
-    required this.audioButton,
-  });
-
-  final Map<String, List<Practice>> groups;
-  final Map<String, PracticeSet> sets;
-  final String? initialSet;
-  final Widget Function(Practice)? audioButton;
-
-  @override
-  State<_SessionPracticePicker> createState() => _SessionPracticePickerState();
-}
-
-class _SessionPracticePickerState extends State<_SessionPracticePicker> {
-  late String? _selected = widget.initialSet;
-
-  @override
-  Widget build(BuildContext context) {
-    final practices = widget.groups[_selected] ?? const <Practice>[];
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: Space.l),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            PageHeading(context.textFor('Добавить практику', 'Add a practice')),
-            const SizedBox(height: Space.m),
-            if (widget.groups.length > 1) ...[
-              DropdownButtonFormField<String>(
-                initialValue: _selected,
-                isExpanded: true,
-                decoration: InputDecoration(
-                  labelText: context.textFor('Набор практик', 'Practice set'),
-                  prefixIcon: const Center(
-                    widthFactor: 1,
-                    heightFactor: 1,
-                    child: DoodleIcon(Doodle.box, size: 24),
-                  ),
-                ),
-                icon: const DoodleIcon(Doodle.chevron, size: 20),
-                items: [
-                  for (final group in widget.groups.entries)
-                    DropdownMenuItem(
-                      value: group.key,
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: ButtonLabel(
-                              widget.sets[group.key]?.name ??
-                                  context.textFor(
-                                    'Мои практики',
-                                    'My practices',
-                                  ),
-                            ),
-                          ),
-                          const SizedBox(width: Space.s),
-                          Text(
-                            '${group.value.length}',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                          const SizedBox(width: Space.s),
-                        ],
-                      ),
-                    ),
-                ],
-                onChanged: (id) => setState(() => _selected = id),
-              ),
-              const SizedBox(height: Space.s),
-            ],
-            if (practices.isEmpty)
-              Padding(
-                padding: const EdgeInsets.only(bottom: Space.l),
-                child: Text(
-                  context.textFor(
-                    'Нет доступных практик для этого занятия.',
-                    'No practices available for this session.',
-                  ),
-                ),
-              )
-            else
-              Flexible(
-                child: ListView.builder(
-                  key: ValueKey(_selected),
-                  shrinkWrap: true,
-                  padding: const EdgeInsets.only(bottom: Space.l),
-                  itemCount: practices.length,
-                  itemBuilder: (context, index) {
-                    final practice = practices[index];
-                    return ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: PracticeMark(practice),
-                      title: Text(context.practiceTitle(practice)),
-                      trailing: widget.audioButton?.call(practice),
-                      subtitle: Text(
-                        practice.timed
-                            ? context.minutesText(10)
-                            : context.textFor('по готовности', 'until done'),
-                      ),
-                      onTap: () => Navigator.pop(context, practice),
-                    );
-                  },
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// What the editor returns: the saved set, its alarm, or that it was
-/// deleted; [start] when «Начать сейчас» was chosen.
+/// A schedule change never replaces or archives its linked practice.
 class SessionEdit {
-  const SessionEdit({this.practice, this.alarms, this.start = false});
+  const SessionEdit({this.practice, required this.alarms, this.start = false});
 
   final Practice? practice;
-  final List<PracticeAlarm>? alarms;
+  final List<PracticeAlarm> alarms;
   final bool start;
 }
 
-/// Name, time, days, the practices in order and the alarm's sound: one
-/// screen for everything a session is.
+/// One practice reference and its own time, weekdays and alarm settings.
 class SessionEditor extends StatefulWidget {
   const SessionEditor({
     required this.session,
     required this.catalog,
-    required this.store,
+    required this.onPracticeSaved,
     required this.sets,
     this.audioButton,
     this.copy = false,
@@ -626,7 +495,7 @@ class SessionEditor extends StatefulWidget {
 
   final ScheduledSession? session;
   final Map<String, Practice> catalog;
-  final DiaryStore store;
+  final Future<Practice> Function(Practice) onPracticeSaved;
   final Widget Function(Practice)? audioButton;
   final Map<String, PracticeSet> sets;
 
@@ -642,82 +511,53 @@ class SessionEditor extends StatefulWidget {
 class _SessionEditorState extends State<SessionEditor> {
   late final _existing = widget.copy ? null : widget.session;
   late final _alarm = _existing?.alarm;
-  late final _name = TextEditingController(
-    text: widget.session == null
-        ? ''
-        : context.practiceTitle(widget.session!.practice),
-  );
-  late TimeOfDay _time = switch (widget.session?.alarm?.minute) {
+  late Practice? _practice = widget.session?.practice;
+  late TimeOfDay _time = switch (widget.session?.alarm.minute) {
     final minute? => TimeOfDay(hour: minute ~/ 60, minute: minute % 60),
     null => const TimeOfDay(hour: 7, minute: 0),
   };
-  late int _weekdays = widget.session?.alarm?.weekdays ?? _everyDay;
+  late int _weekdays = widget.session?.alarm.weekdays ?? _everyDay;
   late int _ringMinutes =
-      widget.session?.alarm?.ringMinutes ?? _defaultRingMinutes;
+      widget.session?.alarm.ringMinutes ?? _defaultRingMinutes;
   late String _sound =
-      widget.session?.alarm?.sound ?? practiceFinishSounds.first.id;
-  late final List<({Key key, PracticeStep step})> _steps = [
-    for (final step in widget.session?.practice.steps ?? const <PracticeStep>[])
-      (key: UniqueKey(), step: step),
-  ];
+      widget.session?.alarm.sound ?? practiceFinishSounds.first.id;
   bool _busy = false;
   bool _showDial = false;
   TimerFocus _clockFocus = TimerFocus.minutes;
 
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
+  Future<void> _choosePractice() async {
+    final picked = await pickPractice(
+      context,
+      title: context.textFor('Выбрать практику', 'Choose practice'),
+      practices: widget.catalog.values
+          .where((p) => !p.archived)
+          .compositesFirst,
+      sets: widget.sets,
+      initialSet: _practice?.setId,
+      audioButton: widget.audioButton,
+    );
+    if (mounted && picked != null) setState(() => _practice = picked);
   }
 
-  String _defaultName(BuildContext context) {
-    final hour = _time.hour;
-    return switch (hour) {
-      >= 4 && < 11 => context.textFor('Утреннее занятие', 'Morning session'),
-      >= 11 && < 17 => context.textFor('Дневное занятие', 'Afternoon session'),
-      >= 17 && < 23 => context.textFor('Вечернее занятие', 'Evening session'),
-      _ => context.textFor('Ночное занятие', 'Night session'),
-    };
-  }
-
-  int get _totalSeconds =>
-      _steps.fold(0, (total, item) => total + item.step.seconds);
-
-  Future<void> _addStep() async {
-    final setId = _existing?.practice.setId ?? scheduleSetId;
-    final groups = widget.catalog.values
-        .where(
-          (practice) => setId == scheduleSetId
-              ? practice.canBeSessionStep
-              : practice.setId == setId && practice.canBeStep,
-        )
-        .groupedBySet(widget.sets);
-    final lastSet = widget.catalog[_steps.lastOrNull?.step.practiceId]?.setId;
-    final picked = await showModalBottomSheet<Practice>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (context) => FractionallySizedBox(
-        // Keep the selector in place when switching to a shorter list.
-        heightFactor: groups.length > 1 ? .85 : null,
-        child: _SessionPracticePicker(
-          groups: groups,
-          audioButton: widget.audioButton,
+  Future<void> _editComposite([Practice? original]) async {
+    Practice? saved;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => PracticeEditor(
+          practice: original,
+          setId: original?.setId ?? scheduleSetId,
+          catalog: widget.catalog,
           sets: widget.sets,
-          initialSet: groups.containsKey(lastSet)
-              ? lastSet
-              : groups.keys.firstOrNull,
+          settingsFor: widget.settingsFor,
+          audioButton: widget.audioButton,
+          allowDelete: false,
+          onSave: (changes) async {
+            saved = await widget.onPracticeSaved(changes);
+          },
         ),
       ),
     );
-    if (picked == null || !mounted) return;
-    setState(
-      () => _steps.add((
-        key: UniqueKey(),
-        step: PracticeStep(picked.id, picked.timed ? 600 : 0),
-      )),
-    );
+    if (mounted && saved != null) setState(() => _practice = saved);
   }
 
   Future<void> _pickRingMinutes() async {
@@ -784,22 +624,10 @@ class _SessionEditorState extends State<SessionEditor> {
   }
 
   Future<void> _save({bool start = false}) async {
+    final practice = _practice;
+    if (_busy || practice == null || _weekdays == 0) return;
     setState(() => _busy = true);
     try {
-      final name = _name.text.trim().isEmpty
-          ? _defaultName(context)
-          : _name.text.trim();
-      final old = _existing?.practice;
-      final practice = await widget.store.savePractice(
-        Practice(
-          old?.id ?? '',
-          name,
-          name,
-          setId: old?.setId ?? scheduleSetId,
-          timed: true,
-          steps: [for (final item in _steps) item.step],
-        ),
-      );
       final alarms = await const PracticeAlarmStore().change(
         'savePracticeAlarm',
         {
@@ -832,10 +660,13 @@ class _SessionEditorState extends State<SessionEditor> {
     if (session == null) return;
     if (!await confirmDestructive(
           context,
-          title: context.textFor('Удалить занятие?', 'Delete this session?'),
+          title: context.textFor(
+            'Удалить расписание?',
+            'Delete this schedule?',
+          ),
           message: context.textFor(
-            'Записи прошлых занятий останутся в дневнике.',
-            'Entries of past sessions stay in the diary.',
+            'Практика, другие расписания и записи в дневнике сохранятся.',
+            'The practice, its other schedules and diary entries will be kept.',
           ),
           confirm: context.textFor('Удалить', 'Delete'),
         ) ||
@@ -844,22 +675,12 @@ class _SessionEditorState extends State<SessionEditor> {
     }
     setState(() => _busy = true);
     try {
-      List<PracticeAlarm>? alarms;
-      if (session.alarm case final alarm?) {
-        alarms = await const PracticeAlarmStore().change(
-          'deletePracticeAlarm',
-          {'id': alarm.id},
-        );
-      }
-      final practice = await widget.store.savePractice(
-        session.practice.asArchived(),
+      final alarms = await const PracticeAlarmStore().change(
+        'deletePracticeAlarm',
+        {'id': session.alarm.id},
       );
       UiSounds.play(UiSound.delete);
-      if (mounted) {
-        Navigator.of(
-          context,
-        ).pop(SessionEdit(practice: practice, alarms: alarms));
-      }
+      if (mounted) Navigator.of(context).pop(SessionEdit(alarms: alarms));
     } on PlatformException catch (error) {
       if (mounted) {
         setState(() => _busy = false);
@@ -872,18 +693,9 @@ class _SessionEditorState extends State<SessionEditor> {
     final copy = await Navigator.of(context).push<SessionEdit>(
       MaterialPageRoute(
         builder: (_) => SessionEditor(
-          session: ScheduledSession(
-            Practice(
-              '',
-              _name.text,
-              _name.text,
-              timed: true,
-              steps: [for (final item in _steps) item.step],
-            ),
-            widget.session?.alarm,
-          ),
+          session: ScheduledSession(_practice!, widget.session!.alarm),
+          onPracticeSaved: widget.onPracticeSaved,
           catalog: widget.catalog,
-          store: widget.store,
           sets: widget.sets,
           copy: true,
           audioButton: widget.audioButton,
@@ -891,23 +703,30 @@ class _SessionEditorState extends State<SessionEditor> {
         ),
       ),
     );
-    if (copy != null && mounted) Navigator.of(context).pop(copy);
+    if (!mounted) return;
+    if (copy != null) {
+      Navigator.of(context).pop(copy);
+    } else {
+      // The practice may have been edited before the new alarm was cancelled.
+      setState(() => _practice = widget.catalog[_practice?.id] ?? _practice);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final total = _totalSeconds ~/ 60;
+    final practice = _practice;
+    final total = (practice?.totalSeconds ?? 0) ~/ 60;
     final end = (_time.hour * 60 + _time.minute + total) % (24 * 60);
     final endText = TimeOfDay(
       hour: end ~/ 60,
       minute: end % 60,
     ).format(context);
-    final missing = _steps.isEmpty
+    final missing = practice == null
         ? context.textFor(
-            'Добавьте хотя бы одну практику',
-            'Add at least one practice',
+            'Выберите практику для занятия',
+            'Select a practice to schedule',
           )
         : _weekdays == 0
         ? context.textFor(
@@ -960,15 +779,58 @@ class _SessionEditorState extends State<SessionEditor> {
         body: ListView(
           padding: Space.page,
           children: [
-            TextField(
-              controller: _name,
-              enabled: !_busy,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: InputDecoration(
-                labelText: context.textFor('Название', 'Name'),
-                hintText: _defaultName(context),
+            Sheet(
+              padding: EdgeInsets.zero,
+              child: ListTile(
+                enabled: !_busy,
+                onTap: _choosePractice,
+                leading: practice == null
+                    ? const Icon(Icons.list_alt_rounded)
+                    : PracticeMark(practice),
+                title: Text(
+                  practice == null
+                      ? context.textFor('Выбрать практику', 'Choose practice')
+                      : context.practiceTitle(practice),
+                ),
+                subtitle: Text(
+                  practice == null
+                      ? context.textFor(
+                          'Обычная или составная',
+                          'Single or composite',
+                        )
+                      : practice.isComposite
+                      ? sessionSteps(context, practice, widget.catalog)
+                      : context.timerDescription(practice),
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
               ),
-              onChanged: (_) => setState(() {}),
+            ),
+            if (practice != null && practice.isComposite)
+              TextButton.icon(
+                onPressed: _busy ? null : () => _editComposite(practice),
+                icon: const Icon(Icons.edit_outlined),
+                label: OneLine(
+                  Text(
+                    context.textFor(
+                      'Изменить составную практику',
+                      'Edit composite practice',
+                    ),
+                  ),
+                ),
+              ),
+            TextButton.icon(
+              onPressed: _busy ? null : () => _editComposite(),
+              icon: const Icon(Icons.add_rounded),
+              label: OneLine(
+                Text(
+                  context.textFor(
+                    'Создать составную практику',
+                    'Create composite practice',
+                  ),
+                ),
+              ),
             ),
             const SizedBox(height: Space.m),
             Sheet(
@@ -1077,55 +939,20 @@ class _SessionEditorState extends State<SessionEditor> {
                 ],
               ),
             ),
-            SectionLabel(
-              context.textFor('Практики', 'Practices'),
-              trailing: total == 0
-                  ? null
-                  : Text(
-                      context.textFor(
-                        '${context.minutesText(total)}, до $endText',
-                        '${context.minutesText(total)}, until $endText',
-                      ),
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-            ),
-            ReorderableListView(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              buildDefaultDragHandles: false,
-              onReorder: (from, to) => setState(() {
-                if (to > from) to--;
-                _steps.insert(to, _steps.removeAt(from));
-              }),
-              children: [
-                for (final (index, item) in _steps.indexed)
-                  _StepRow(
-                    key: item.key,
-                    index: index,
-                    practice: widget.catalog[item.step.practiceId],
-                    step: item.step,
-                    enabled: !_busy,
-                    settingsFor: widget.settingsFor,
-                    onChanged: (step) => setState(
-                      () => _steps[index] = (key: item.key, step: step),
-                    ),
-                    onRemove: () => setState(() => _steps.removeAt(index)),
+            if (total > 0)
+              Padding(
+                padding: const EdgeInsets.only(top: Space.s),
+                child: Text(
+                  context.textFor(
+                    '${context.minutesText(total)}, до $endText',
+                    '${context.minutesText(total)}, until $endText',
                   ),
-              ],
-            ),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: TextButton.icon(
-                onPressed: _busy ? null : _addStep,
-                icon: const Icon(Icons.add_rounded),
-                label: Text(
-                  context.textFor('Добавить практику', 'Add a practice'),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: Space.s),
+            const SizedBox(height: Space.m),
             Sheet(
               padding: const EdgeInsets.symmetric(vertical: Space.xs),
               child: Column(
@@ -1246,111 +1073,6 @@ class _DayToggle extends StatelessWidget {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _StepRow extends StatelessWidget {
-  const _StepRow({
-    required this.index,
-    required this.practice,
-    required this.step,
-    required this.enabled,
-    required this.settingsFor,
-    required this.onChanged,
-    required this.onRemove,
-    super.key,
-  });
-
-  final int index;
-  final Practice? practice;
-  final PracticeStep step;
-  final bool enabled;
-  final TimerSettings Function(Practice)? settingsFor;
-  final ValueChanged<PracticeStep> onChanged;
-  final VoidCallback onRemove;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final practice = this.practice;
-    final title = practice == null
-        ? context.textFor('Практика удалена', 'Practice deleted')
-        : context.practiceTitle(practice);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: Space.s),
-      child: Row(
-        children: [
-          ReorderableDragStartListener(
-            index: index,
-            enabled: enabled,
-            child: Padding(
-              padding: const EdgeInsets.all(Space.s),
-              child: Icon(
-                Icons.drag_indicator_rounded,
-                color: colors.onSurfaceVariant,
-                semanticLabel: context.textFor('Перетащить', 'Drag'),
-              ),
-            ),
-          ),
-          Expanded(
-            child: Column(
-              children: [
-                step.seconds == 0
-                    ? Sheet(
-                        padding: const EdgeInsets.fromLTRB(
-                          Space.l,
-                          Space.m,
-                          Space.m,
-                          Space.m,
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                title,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            Text(
-                              context.textFor('по готовности', 'until done'),
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: colors.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      )
-                    : NumberPickerField(
-                        label: title,
-                        value: step.seconds ~/ 60,
-                        suffix: context.textFor('мин', 'min'),
-                        minimum: 1,
-                        maximum: 240,
-                        enabled: enabled,
-                        onChanged: (value) =>
-                            onChanged(step.withSeconds(value!.toInt() * 60)),
-                      ),
-                if (practice != null)
-                  StepTicks(
-                    step: step,
-                    member: practice,
-                    settingsFor: settingsFor,
-                    enabled: enabled,
-                    onChanged: onChanged,
-                  ),
-              ],
-            ),
-          ),
-          IconButton(
-            onPressed: enabled ? onRemove : null,
-            tooltip: context.textFor('Убрать практику', 'Remove practice'),
-            icon: const Icon(Icons.close_rounded),
-          ),
-        ],
       ),
     );
   }

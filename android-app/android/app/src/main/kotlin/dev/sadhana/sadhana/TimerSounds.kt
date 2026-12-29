@@ -113,10 +113,8 @@ internal class TimerSoundPlayback(private val context: Context) {
         }
         val gain = TimerSoundSettings(context).gain(level)
         if (gain == 0f && !loop) return onFinished()
-        val usage = when (sound.kind) {
-            TimerSoundKind.FINISH -> AudioAttributes.USAGE_ALARM
-            TimerSoundKind.TICK -> AudioAttributes.USAGE_MEDIA
-        }
+        val usage = if (alarm || sound.kind == TimerSoundKind.FINISH) AudioAttributes.USAGE_ALARM
+            else AudioAttributes.USAGE_MEDIA
         val attributes = AudioAttributes.Builder()
             .setUsage(usage)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)

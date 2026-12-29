@@ -72,33 +72,46 @@ internal object WakeAlarm {
                 return
             }
 
-            val playback = TimerSoundPlayback(context)
-            val handler = Handler(Looper.getMainLooper())
-            val wakeLock = context.getSystemService(PowerManager::class.java)
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Sadhana:wakeAlarm")
-            val pending = goAsync()
-            val finish = Runnable {
-                stopSound = null
+            val sound = TimerSoundSettings(context).selected(TimerSoundKind.FINISH)
+            playOnce(context, this, listOf(sound))
+        }
+    }
+
+    // Hold the receiver only for the short clips. A timer cancellation must
+    // never stop an independent reminder, or vice versa.
+    fun playOnce(context: Context, receiver: BroadcastReceiver, sounds: List<TimerSound>, reminder: Boolean = false) {
+        val players = sounds.map { TimerSoundPlayback(context) }
+        val handler = Handler(Looper.getMainLooper())
+        val wakeLock = context.getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Sadhana:wakeAlarm")
+        val pending = receiver.goAsync()
+        var remaining = players.size
+        val finish = object : Runnable {
+            override fun run() {
+                if (remaining < 0) return
+                remaining = -1
+                handler.removeCallbacks(this)
+                if (!reminder) stopSound = null
                 try {
-                    playback.close()
+                    players.forEach { it.close() }
                 } finally {
                     if (wakeLock.isHeld) wakeLock.release()
                     pending.finish()
                 }
             }
-            stopSound = {
-                handler.removeCallbacks(finish)
-                finish.run()
+        }
+        if (!reminder) stopSound = { finish.run() }
+        try {
+            wakeLock.acquire(PLAYBACK_TIMEOUT_MS + 1_000)
+            handler.postDelayed(finish, PLAYBACK_TIMEOUT_MS)
+            players.forEachIndexed { index, player ->
+                player.play(sounds[index], alarm = reminder) {
+                    if (--remaining == 0) finish.run()
+                }
             }
-            try {
-                wakeLock.acquire(PLAYBACK_TIMEOUT_MS + 1_000)
-                handler.postDelayed(finish, PLAYBACK_TIMEOUT_MS)
-                val sound = TimerSoundSettings(context).selected(TimerSoundKind.FINISH)
-                playback.play(sound) { stopSound?.invoke() }
-            } catch (exception: RuntimeException) {
-                Log.e("WakeAlarm", "Could not play the alarm sound", exception)
-                stopSound?.invoke()
-            }
+        } catch (exception: RuntimeException) {
+            Log.e("WakeAlarm", "Could not play the alarm sound", exception)
+            finish.run()
         }
     }
 }

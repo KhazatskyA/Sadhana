@@ -5,10 +5,10 @@ import 'package:flutter/services.dart';
 
 import 'ui.dart';
 
-typedef _Sound = ({String id, String ru, String en});
+typedef PracticeSound = ({String id, String ru, String en});
 
 // The ids are those the app always had, so saved choices keep working.
-const practiceFinishSounds = <_Sound>[
+const practiceFinishSounds = <PracticeSound>[
   (id: 'gong', ru: 'Мягкий гонг', en: 'Soft gong'),
   (id: 'singing_bowl', ru: 'Поющая чаша', en: 'Singing bowl'),
   (id: 'bell', ru: 'Тингша', en: 'Tingsha'),
@@ -16,7 +16,7 @@ const practiceFinishSounds = <_Sound>[
   (id: 'kalimba', ru: 'Калимба', en: 'Kalimba'),
 ];
 
-const _tickSounds = <_Sound>[
+const practiceTickSounds = <PracticeSound>[
   (id: 'soft_bell', ru: 'Тихий колокольчик', en: 'Quiet bell'),
   (id: 'marimba', ru: 'Мягкая маримба', en: 'Soft marimba'),
   (id: 'rustle', ru: 'Шорох бумаги', en: 'Paper rustle'),
@@ -333,7 +333,7 @@ class _SoundSettingsScreenState extends State<SoundSettingsScreen> {
     required String title,
     required String detail,
     required String kind,
-    required List<_Sound> sounds,
+    required List<PracticeSound> sounds,
     required Map<String, String> selections,
   }) => QuietTaps(
     child: Sheet(
@@ -364,42 +364,12 @@ class _SoundSettingsScreenState extends State<SoundSettingsScreen> {
               ],
             ),
           ),
-          RadioGroup<String>(
-            groupValue: selections[kind],
-            onChanged: (id) {
-              if (id != null) unawaited(_select(id, kind, selections));
-            },
-            child: Column(
-              children: [
-                for (final sound in sounds)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: RadioListTile<String>(
-                            value: sound.id,
-                            enabled: !_saving,
-                            dense: true,
-                            controlAffinity: ListTileControlAffinity.leading,
-                            contentPadding: EdgeInsets.zero,
-                            title: Text(context.textFor(sound.ru, sound.en)),
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: context.textFor(
-                            'Прослушать «${sound.ru}»',
-                            'Preview ${sound.en}',
-                          ),
-                          onPressed: () => _preview(sound.id),
-                          color: Theme.of(context).colorScheme.accentInk,
-                          icon: const Icon(Icons.play_circle_outline_rounded),
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
+          SoundChoices(
+            sounds: sounds,
+            selected: selections[kind],
+            enabled: !_saving,
+            onSelect: (id) => _select(id, kind, selections),
+            onPreview: _preview,
           ),
         ],
       ),
@@ -482,7 +452,7 @@ class _SoundSettingsScreenState extends State<SoundSettingsScreen> {
                     'For all practices with interval ticks enabled.',
                   ),
                   kind: 'tick',
-                  sounds: _tickSounds,
+                  sounds: practiceTickSounds,
                   selections: selections,
                 ),
               ],
@@ -490,6 +460,62 @@ class _SoundSettingsScreenState extends State<SoundSettingsScreen> {
           );
         },
       ),
+    ),
+  );
+}
+
+class SoundChoices extends StatelessWidget {
+  const SoundChoices({
+    required this.sounds,
+    required this.selected,
+    required this.enabled,
+    required this.onSelect,
+    required this.onPreview,
+    super.key,
+  });
+
+  final List<PracticeSound> sounds;
+  final String? selected;
+  final bool enabled;
+  final ValueChanged<String> onSelect;
+  final ValueChanged<String> onPreview;
+
+  @override
+  Widget build(BuildContext context) => RadioGroup<String>(
+    groupValue: selected,
+    onChanged: (id) {
+      if (id != null) onSelect(id);
+    },
+    child: Column(
+      children: [
+        for (final sound in sounds)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: RadioListTile<String>(
+                    value: sound.id,
+                    enabled: enabled,
+                    dense: true,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(context.textFor(sound.ru, sound.en)),
+                  ),
+                ),
+                IconButton(
+                  tooltip: context.textFor(
+                    'Прослушать «${sound.ru}»',
+                    'Preview ${sound.en}',
+                  ),
+                  onPressed: enabled ? () => onPreview(sound.id) : null,
+                  color: Theme.of(context).colorScheme.accentInk,
+                  icon: const Icon(Icons.play_circle_outline_rounded),
+                ),
+              ],
+            ),
+          ),
+      ],
     ),
   );
 }

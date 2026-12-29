@@ -147,7 +147,7 @@ class PracticeAlarmService : Service() {
     private fun notification(ringing: Boolean): Notification {
         val session = alarms.values.singleOrNull()?.takeIf { it.sessionId != null }
             ?: alarms.values.firstOrNull { it.sessionId != null }
-        val title = session?.compositeNames?.firstOrNull()
+        val title = session?.compositeNames?.firstOrNull() ?: session?.names?.firstOrNull()
             ?: if (russian) "Время для практик" else "Time for your practices"
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
@@ -158,7 +158,7 @@ class PracticeAlarmService : Service() {
             builder.addAction(
                 Notification.Action.Builder(
                     null, if (russian) "Начать" else "Start",
-                    PracticeAlarmScheduler.startSession(this, session.sessionId)
+                    PracticeAlarmScheduler.startSession(this, session.sessionId, session.id)
                 ).build()
             )
             val snooze = PendingIntent.getService(

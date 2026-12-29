@@ -18,7 +18,7 @@ import org.json.JSONObject
 internal class PastDayException : IllegalStateException()
 
 internal class DiaryDatabase(context: Context, databaseName: String = "diary.db") :
-    SQLiteOpenHelper(context, databaseName, null, 4) {
+    SQLiteOpenHelper(context, databaseName, null, 5) {
 
     companion object {
         private const val EDITABLE_ENTRY = "id = ? AND day IN (?, ?)"
@@ -50,6 +50,7 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
                 unit_label TEXT,
                 composite_id TEXT,
                 run_id TEXT,
+                alarm_id TEXT,
                 CHECK (measured = 0 OR duration_seconds IS NOT NULL)
             )
             """.trimIndent()
@@ -69,6 +70,7 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
         if (oldVersion < 4) {
             db.execSQL("ALTER TABLE entries ADD COLUMN start_minute INTEGER CHECK(start_minute BETWEEN 0 AND 1439)")
         }
+        if (oldVersion < 5) db.execSQL("ALTER TABLE entries ADD COLUMN alarm_id TEXT")
     }
 
     fun preferences(): Map<String, Any?> {
@@ -78,6 +80,7 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
         val settings = settings()
         return mapOf(
             "active" to active,
+            "reminders" to practiceReminders().map { it.toMap() },
             "language" to settings["language"],
             "timerFocus" to settings["timer_focus"],
             "lastPracticeSet" to settings["last_practice_set"],
@@ -151,6 +154,45 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
 
     fun practiceOverrides() = settings("practice:").mapNotNull { (key, value) ->
         readPractice(key.removePrefix("practice:"), value)
+    }
+
+    fun practiceReminders(): List<PracticeReminder> {
+        val rows = settings(PracticeReminder.PREFIX)
+        if (rows.isEmpty()) return emptyList()
+        val overrides = practiceOverrides().associateBy { it["id"] }
+        return rows.mapNotNull { (key, value) ->
+            val id = key.removePrefix(PracticeReminder.PREFIX)
+            val practice = overrides[id]
+            if (practice?.get("archived") == true || practice == null && id.startsWith("custom_")) null
+            else PracticeReminder.read(id, value)
+        }
+    }
+
+    fun saveReminder(reminder: PracticeReminder) =
+        setSetting(PracticeReminder.PREFIX + reminder.practiceId, JSONObject(reminder.toMap()).toString())
+
+    fun reminderFor(id: String): PracticeReminder? =
+        setting(PracticeReminder.PREFIX + id)?.let { PracticeReminder.read(id, it) }
+
+    fun removeReminder(id: String) {
+        writableDatabase.delete("settings", "key = ?", arrayOf(PracticeReminder.PREFIX + id))
+    }
+
+    // The catalog owns the configuration. Only the bell can start a new alarm.
+    private fun configureReminder(id: String, config: Map<String, Any>?): PracticeReminder? {
+        if (config == null) {
+            removeReminder(id)
+            return null
+        }
+        val previous = reminderFor(id)
+        val minutes = config.getValue("minutes") as Int
+        val startedAt = when {
+            previous == null || previous.startedAt == 0L -> 0L
+            previous.minutes == minutes -> previous.startedAt
+            else -> System.currentTimeMillis()
+        }
+        return PracticeReminder(id, minutes, requireNotNull(TimerSound.find(config["sound"] as String)), startedAt)
+            .also(::saveReminder)
     }
 
     fun practiceAlarms() = settings(PracticeAlarm.PREFIX).mapNotNull { (key, value) ->
@@ -238,6 +280,7 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
             .put("ru", call.argument<String>("ru")?.trim())
             .put("en", call.argument<String>("en")?.trim())
             .put("timed", call.argument<Boolean>("timed"))
+            .put("manualOnly", call.argument<Boolean>("manualOnly"))
             .put("supportsTicks", call.argument<Boolean>("supportsTicks"))
             .put("ticksByDefault", call.argument<Boolean>("ticksByDefault"))
             .put("source", call.argument<String>("source"))
@@ -266,14 +309,19 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
                 }
             }
             setSetting("practice:$id", value)
+            val reminder = when {
+                practice["archived"] == true -> configureReminder(id, null)
+                call.hasArgument("reminder") -> configureReminder(id, call.argument("reminder"))
+                else -> reminderFor(id)
+            }
             if (practice["archived"] == true) setActive(id, false)
             else if (existingId == null) setActive(id, true)
             regularitySchedule()
             db.setTransactionSuccessful()
+            return if (reminder == null) practice else practice + ("reminder" to reminder.toMap())
         } finally {
             db.endTransaction()
         }
-        return practice
     }
 
     fun days(): List<Map<String, Any>> =
@@ -303,7 +351,7 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
             "entries",
             arrayOf("id", "practice_id", "day", "saved_at", "offset_minutes", "rating",
                 "duration_seconds", "measured", "distance_km", "comment", "quantity", "unit_label",
-                "composite_id", "run_id", "start_minute"),
+                "composite_id", "run_id", "start_minute", "alarm_id"),
             filter, args, null, null,
             "day DESC, COALESCE(start_minute, (saved_at / 60000 + offset_minutes) % 1440) DESC, saved_at DESC, id DESC"
         ).use { cursor ->
@@ -324,19 +372,32 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
                         "unit_label" to cursor.getString(11),
                         "composite_id" to cursor.getString(12),
                         "run_id" to cursor.getString(13),
-                        "start_minute" to if (cursor.isNull(14)) null else cursor.getInt(14)
+                        "start_minute" to if (cursor.isNull(14)) null else cursor.getInt(14),
+                        "alarm_id" to cursor.getString(15)
                     ))
                 }
             }
         }
 
-    /** Saves one entry per performed step and returns the run that groups them. */
-    /** Whether the session [id] already has entries today. */
-    fun sessionDoneToday(id: String): Boolean = readableDatabase.rawQuery(
-        "SELECT 1 FROM entries WHERE composite_id = ? AND day = ? LIMIT 1",
-        arrayOf(id, dayKey(System.currentTimeMillis(), TimeZone.getDefault()))
-    ).use { it.moveToFirst() }
+    /** Match the same occurrence as Today. Old logs without an alarm id
+     * only count for the first scheduled time on that day. */
+    fun sessionDoneToday(practiceId: String, alarmId: String, now: Long): Boolean {
+        val zone = TimeZone.getDefault()
+        val weekday = (Calendar.getInstance(zone).apply { timeInMillis = now }
+            .get(Calendar.DAY_OF_WEEK) + 5) % 7
+        val first = practiceAlarms().filter {
+            it.enabled && it.weekdays and (1 shl weekday) != 0 &&
+                it.practices.singleOrNull()?.id == practiceId
+        }.minWithOrNull(compareBy({ it.minute }, { it.id }))
+        val legacy = if (first?.id == alarmId) " OR alarm_id IS NULL" else ""
+        return readableDatabase.rawQuery(
+            "SELECT 1 FROM entries WHERE day = ? AND COALESCE(composite_id, practice_id) = ? " +
+                "AND (alarm_id = ?$legacy) LIMIT 1",
+            arrayOf(dayKey(now, zone), practiceId, alarmId)
+        ).use { it.moveToFirst() }
+    }
 
+    /** Saves one entry per performed step and returns the run that groups them. */
     fun saveComposite(call: MethodCall): String {
         val parent = requireNotNull(call.argument<String>("practiceId"))
         val entries = requireNotNull(call.argument<List<Map<String, Any?>>>("entries"))
@@ -362,7 +423,7 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
                 require(entry.argument<Int>("rating") in 1..9)
                 val duration = requireNotNull(entry.argument<Number>("duration_seconds")).toLong()
                 require(duration >= 0 && duration % 60L == 0L)
-                save(entry, now, zone, parent, run)
+                save(entry, now, zone, parent, run, call.argument("alarm_id"))
             }
             db.setTransactionSuccessful()
         } finally {
@@ -372,7 +433,8 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
     }
 
     fun save(call: MethodCall, now: Long = System.currentTimeMillis(),
-             timeZone: TimeZone = TimeZone.getDefault(), parent: String? = null, run: String? = null) {
+             timeZone: TimeZone = TimeZone.getDefault(), parent: String? = null, run: String? = null,
+             alarmId: String? = call.argument("alarm_id")) {
         val id = call.argument<Number>("id")?.toLong()
         val practice = requireNotNull(call.argument<String>("practice_id"))
         val rating = requireNotNull(call.argument<Int>("rating"))
@@ -401,6 +463,7 @@ internal class DiaryDatabase(context: Context, databaseName: String = "diary.db"
             values.put("practice_id", practice)
             values.put("composite_id", parent)
             values.put("run_id", run)
+            values.put("alarm_id", alarmId)
             values.put("day", day)
             values.put("saved_at", now)
             values.put("offset_minutes", timeZone.getOffset(now) / 60_000)
@@ -528,6 +591,7 @@ internal fun readPractice(id: String, value: String): Map<String, Any?>? {
             "remoteId" to setting.optString("remoteId").ifEmpty { null },
             "id" to id, "setId" to setting.optString("setId", legacySet), "ru" to ru, "en" to en,
             "steps" to steps,
+            "manualOnly" to setting.optBoolean("manualOnly", false),
             "timed" to timed, "supportsTicks" to supportsTicks, "ticksByDefault" to ticksByDefault,
             "source" to source, "coefficient" to coefficient, "unitLabel" to unitLabel, "archived" to archived
         )

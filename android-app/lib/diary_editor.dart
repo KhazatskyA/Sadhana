@@ -16,6 +16,7 @@ Future<bool> editEntry(
   DiaryStore store,
   Practice practice, {
   DiaryEntry? existing,
+  String? alarmId,
   DateTime? newEntryDay,
   int? measuredMinutes,
   DateTime? started,
@@ -26,6 +27,7 @@ Future<bool> editEntry(
           store: store,
           practice: practice,
           existing: existing,
+          alarmId: alarmId,
           newEntryDay: newEntryDay,
           measuredMinutes: measuredMinutes,
           started: started,
@@ -57,17 +59,13 @@ class StartTimeField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = context.textFor('Время начала', 'Start time');
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      leading: const Icon(Icons.schedule),
-      title: ButtonLabel(label),
-      trailing: Text(
-        time.format(context),
-        style: Theme.of(context).textTheme.titleMedium,
-      ),
+    return PickerFieldRow(
+      label: label,
+      value: time.format(context),
       onTap: onChanged == null
           ? null
           : () async {
+              FocusScope.of(context).unfocus();
               final value = await showTimePicker(
                 context: context,
                 initialTime: time,
@@ -84,6 +82,7 @@ class EntryEditor extends StatefulWidget {
     required this.store,
     required this.practice,
     this.existing,
+    this.alarmId,
     this.newEntryDay,
     this.measuredMinutes,
     this.started,
@@ -93,6 +92,7 @@ class EntryEditor extends StatefulWidget {
   final DiaryStore store;
   final Practice practice;
   final DiaryEntry? existing;
+  final String? alarmId;
   final DateTime? newEntryDay;
   final int? measuredMinutes;
   final DateTime? started;
@@ -169,6 +169,7 @@ class _EntryEditorState extends State<EntryEditor> {
         practice: widget.practice,
         rating: _rating,
         editing: widget.existing,
+        alarmId: widget.alarmId,
         newEntryDay: _entryDay,
         startTime: _startTime,
         measured: _measured,
@@ -279,6 +280,7 @@ class _EntryEditorState extends State<EntryEditor> {
                     ),
                   ),
                 ],
+                const SizedBox(height: Space.m),
                 StartTimeField(
                   time: _startTime,
                   onChanged: readOnly || _busy
@@ -404,22 +406,30 @@ Future<void> requestAlarmPermission(
   BuildContext context,
   DiaryStore store, {
   bool composite = false,
+  bool reminder = false,
 }) async {
   final open = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
       title: OneLine(
         Text(
-          composite
+          reminder
+              ? context.textFor('Напоминание', 'Reminder')
+              : composite
               ? context.textFor('Сигналы этапов', 'Step alerts')
               : context.textFor('Сигнал пробуждения', 'Wake-up alarm'),
         ),
       ),
       content: Text(
-        context.textFor(
-          'Разрешите Sadhana устанавливать точные будильники в настройках Android. Затем вернитесь и нажмите «Старт».',
-          'Allow Sadhana to set exact alarms in Android settings. Then return and tap Start.',
-        ),
+        reminder
+            ? context.textFor(
+                'Разрешите точные будильники в настройках Android. Затем вернитесь и включите напоминание.',
+                'Allow exact alarms in Android settings, then return and enable the reminder.',
+              )
+            : context.textFor(
+                'Разрешите Sadhana устанавливать точные будильники в настройках Android. Затем вернитесь и нажмите «Старт».',
+                'Allow Sadhana to set exact alarms in Android settings. Then return and tap Start.',
+              ),
       ),
       actions: [
         TextButton(
@@ -455,6 +465,55 @@ void showTimerError(BuildContext context) {
   );
 }
 
+/// Back, Cancel and navigation from an alarm all go through the same exit.
+abstract class TimerPageState<T extends StatefulWidget> extends State<T> {
+  bool get timerRunning;
+  bool get timerBusy;
+  DiaryStore get timerStore;
+
+  bool _exiting = false;
+  bool get exiting => _exiting;
+
+  void onTimerPop(bool didPop, Object? result) {
+    if (!didPop) unawaited(requestExit());
+  }
+
+  Future<bool> requestExit() async {
+    final route = ModalRoute.of(context);
+    if (_exiting || timerBusy || route == null || !route.isCurrent) {
+      return false;
+    }
+    setState(() => _exiting = true);
+    try {
+      if (timerRunning) {
+        final discard = await confirmDestructive(
+          context,
+          title: context.textFor('Отменить таймер?', 'Discard this session?'),
+          message: context.textFor(
+            'Таймер остановится. Результаты занятия не сохранятся в дневнике.',
+            'The timer will stop. This session will not be saved to your diary.',
+          ),
+          cancel: context.textFor('Остаться', 'Stay'),
+          confirm: context.textFor('Выйти', 'Discard'),
+        );
+        if (!mounted || !discard) return false;
+        await timerStore.finishTimer();
+        if (!mounted) return false;
+      }
+      // An alarm can push the next timer once the previous page has popped.
+      Navigator.of(context).pop();
+      await route.popped;
+      return true;
+    } on PlatformException {
+      if (mounted) showTimerError(context);
+      return false;
+    } finally {
+      // Keep polling suspended during the route’s exit animation.
+      if (mounted && route.isCurrent) setState(() => _exiting = false);
+    }
+  }
+}
+
 class TimerScreen extends StatefulWidget {
   const TimerScreen({
     required this.practice,
@@ -464,9 +523,10 @@ class TimerScreen extends StatefulWidget {
     this.audioNames = const [],
     this.onAudioChanged,
     this.resuming = false,
+    this.alarmId,
+    this.autostart = false,
     this.initialElapsed = 0,
     this.sessionWake,
-    this.preserveSessionOnDispose,
     this.focus = TimerFocus.minutes,
     this.onFocusChanged,
     super.key,
@@ -481,19 +541,28 @@ class TimerScreen extends StatefulWidget {
   final List<String> audioNames;
   final ValueChanged<List<String>>? onAudioChanged;
   final bool resuming;
+  final String? alarmId;
+  final bool autostart;
   final int initialElapsed;
 
   /// The end of the countdown of a resumed session (seconds after its
   /// start), as the session keeps it: it may have been moved since the
   /// practice's own settings were saved.
   final ({int? seconds})? sessionWake;
-  final bool Function()? preserveSessionOnDispose;
 
   @override
   State<TimerScreen> createState() => _TimerScreenState();
 }
 
-class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
+class _TimerScreenState extends TimerPageState<TimerScreen>
+    with WidgetsBindingObserver {
+  @override
+  bool get timerRunning => _running;
+  @override
+  bool get timerBusy => _busy;
+  @override
+  DiaryStore get timerStore => widget.store;
+
   final _form = GlobalKey<FormState>();
   late int _interval = widget.settings.intervalSeconds;
 
@@ -586,6 +655,11 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
     }
     _sessionTarget = _target;
     if (_running) _updateDisplay();
+    if (!_running && widget.autostart) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ModalRoute.of(context)?.isCurrent == true) _start();
+      });
+    }
   }
 
   @override
@@ -605,6 +679,7 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _readElapsed() async {
+    if (exiting) return;
     try {
       final elapsed = await widget.store.timerElapsed();
       if (mounted && _running && elapsed > _elapsedSeconds) {
@@ -641,6 +716,7 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
     try {
       await widget.store.startTimer(
         practiceId: widget.practice.id,
+        alarmId: widget.alarmId,
         intervalSeconds: settings.ticksEnabled
             ? settings.intervalSeconds
             : null,
@@ -791,15 +867,11 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
     },
   );
 
-  Future<void> _finish({required bool save}) async {
-    if (_busy) return;
-    if (!_running) {
-      Navigator.of(context).pop();
-      return;
-    }
+  Future<void> _finish() async {
+    if (_busy || exiting || !_running) return;
     setState(() => _busy = true);
     try {
-      final session = save ? await widget.store.timerSession() : null;
+      final session = await widget.store.timerSession();
       final elapsed = await widget.store.finishTimer();
       final wall = session?['startedWall'] as int? ?? 0;
       final started = wall > 0
@@ -810,7 +882,7 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
       _pulse?.cancel();
       Navigator.of(
         context,
-      ).pop(save ? (minutes: roundedMinutes(elapsed), started: started) : null);
+      ).pop((minutes: roundedMinutes(elapsed), started: started));
     } on PlatformException {
       if (!mounted) return;
       setState(() => _busy = false);
@@ -822,52 +894,7 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _pulse?.cancel();
-    if (_running && widget.preserveSessionOnDispose?.call() != true) {
-      unawaited(
-        widget.store.finishTimer().then<void>((_) {}, onError: (Object _) {}),
-      );
-    }
     super.dispose();
-  }
-
-  Future<void> _cancel() async {
-    if (_busy) return;
-    if (_running && _elapsedSeconds >= 60) {
-      final discard = await showDialog<bool>(
-        context: context,
-        builder: (context) {
-          final colors = Theme.of(context).colorScheme;
-          return AlertDialog(
-            title: OneLine(
-              Text(context.textFor('Сбросить замер?', 'Discard this session?')),
-            ),
-            content: Text(
-              context.textFor(
-                'Прошло $_elapsedText. Это время не сохранится в дневнике.',
-                '$_elapsedText has passed. This time will not be saved.',
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(false),
-                child: Text(context.textFor('Продолжить', 'Keep timing')),
-              ),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: colors.error,
-                  foregroundColor: colors.onError,
-                  minimumSize: const Size(64, 40),
-                ),
-                onPressed: () => Navigator.of(context).pop(true),
-                child: Text(context.textFor('Сбросить', 'Discard')),
-              ),
-            ],
-          );
-        },
-      );
-      if (discard != true || !mounted) return;
-    }
-    await _finish(save: false);
   }
 
   @override
@@ -921,9 +948,9 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
 
     return PopScope(
       canPop: editable,
+      onPopInvokedWithResult: onTimerPop,
       child: Scaffold(
         appBar: AppBar(
-          automaticallyImplyLeading: editable,
           title: OneLine(
             Text(
               context.practiceTitle(widget.practice),
@@ -949,14 +976,14 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
         bottomNavigationBar: BottomActionBar(
           children: [
             OutlinedButton(
-              onPressed: _busy ? null : _cancel,
+              onPressed: _busy || exiting ? null : requestExit,
               child: Text(context.textFor('Отмена', 'Cancel')),
             ),
             FilledButton.icon(
-              onPressed: _busy
+              onPressed: _busy || exiting
                   ? null
                   : running
-                  ? () => _finish(save: true)
+                  ? _finish
                   : _start,
               icon: Icon(
                 running ? Icons.stop_rounded : Icons.play_arrow_rounded,
@@ -1287,7 +1314,7 @@ class _PracticeAudioDialogState extends State<_PracticeAudioDialog> {
           ),
           const SizedBox(height: Space.s),
           Text(
-            widget.practice.timed
+            widget.practice.hasTimer
                 ? context.textFor(
                     'Файлы проигрываются по кругу в таймере и во всех занятиях с этой практикой.',
                     'Files loop in the timer and in every session with this practice.',

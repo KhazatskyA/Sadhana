@@ -78,6 +78,7 @@ internal fun DiaryDatabase.saveSet(
                 if (archived.optJSONArray("steps")?.length() == 0) archived.remove("steps")
                 requireNotNull(readPractice(key, archived.toString()))
                 setSetting("practice:$key", archived.toString())
+                removeReminder(key)
                 setActive(key, false)
             }
             for (index in indices) {
@@ -129,6 +130,7 @@ internal fun DiaryDatabase.archiveSet(id: String) {
             val key = practice["id"] as String
             val value = JSONObject(requireNotNull(setting("practice:$key")))
             setSetting("practice:$key", value.put("archived", true).toString())
+            removeReminder(key)
             setActive(key, false)
         }
         db.delete("settings", "key IN (?, ?)", arrayOf("$SET_PREFIX$id", "$SET_UID_PREFIX$id"))

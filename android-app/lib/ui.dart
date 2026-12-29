@@ -27,6 +27,18 @@ extension DiaryUi on BuildContext {
   String minutesText(int minutes) =>
       '${number(minutes)} ${textFor('мин', 'min')}';
   String practiceTitle(Practice practice) => practice.title(russian);
+  String timerDescription(Practice practice) => switch (practice.timerMode) {
+    PracticeTimerMode.reminder =>
+      "${textFor('Напоминание', 'Reminder')} · ${minutesText(practice.reminder!.minutes)}",
+    PracticeTimerMode.timer => textFor('С таймером', 'Timed practice'),
+    PracticeTimerMode.none => textFor('Без таймера', 'No timer'),
+  };
+  String get personalSetName =>
+      textFor('Личные составные', 'Personal composites');
+  String setTitle(String id, Map<String, PracticeSet> sets) =>
+      id == scheduleSetId
+      ? personalSetName
+      : sets[id]?.name ?? textFor('Мои практики', 'My practices');
 
   /// Russian plural forms: one (1, 21), few (2–4, 22–24) and many (5–20, 25).
   String plural(int count, String one, String few, String many) {
@@ -509,6 +521,7 @@ Future<bool> confirmDestructive(
   required String title,
   String? message,
   required String confirm,
+  String? cancel,
 }) async =>
     await showDialog<bool>(
       context: context,
@@ -520,7 +533,7 @@ Future<bool> confirmDestructive(
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: Text(context.textFor('Отмена', 'Cancel')),
+              child: Text(cancel ?? context.textFor('Отмена', 'Cancel')),
             ),
             FilledButton(
               style: FilledButton.styleFrom(
@@ -571,7 +584,7 @@ Doodle? practiceDoodle(Practice practice) {
     case 'laughter':
       return Doodle.laugh;
   }
-  if (practice.timed) return Doodle.hourglass;
+  if (practice.hasTimer) return Doodle.hourglass;
   return switch (practice.metric) {
     PointsSource.kilometers => Doodle.route,
     PointsSource.quantity => Doodle.tally,
@@ -805,10 +818,16 @@ class SectionLabel extends StatelessWidget {
 
 /// Primary actions pinned to the bottom of a screen.
 class BottomActionBar extends StatelessWidget {
-  const BottomActionBar({required this.children, this.above, super.key});
+  const BottomActionBar({
+    required this.children,
+    this.above,
+    this.leading,
+    super.key,
+  });
 
   final List<Widget> children;
   final Widget? above;
+  final Widget? leading;
 
   // The bar keeps a gap of its own above the phone's navigation bar (the
   // two add up, so the buttons never sit right on it), and a Scaffold leaves
@@ -834,7 +853,10 @@ class BottomActionBar extends StatelessWidget {
           ],
           Row(
             spacing: Space.s,
-            children: [for (final child in children) Expanded(child: child)],
+            children: [
+              ?leading,
+              for (final child in children) Expanded(child: child),
+            ],
           ),
         ],
       ),

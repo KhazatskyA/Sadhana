@@ -43,6 +43,8 @@ class PracticeStep {
   };
 }
 
+enum PracticeTimerMode { none, timer, reminder }
+
 class Practice {
   const Practice(
     this.id,
@@ -51,6 +53,8 @@ class Practice {
     this.setId = defaultSetId,
     this.remoteId,
     this.timed = false,
+    this.manualOnly = false,
+    this.reminder,
     this.supportsTicks = false,
     this.ticksByDefault = false,
     this.defaultFormula = const PointsFormula(
@@ -88,6 +92,10 @@ class Practice {
     setId: row['setId'] as String? ?? defaultSetId,
     remoteId: row['remoteId'] as String?,
     timed: row['timed'] as bool,
+    manualOnly: row['manualOnly'] == true,
+    reminder: row['reminder'] is Map
+        ? PracticeReminder.from(row['reminder'] as Map)
+        : null,
     supportsTicks: row['supportsTicks'] as bool,
     ticksByDefault: row['ticksByDefault'] as bool,
     defaultFormula: PointsFormula.from(row),
@@ -101,7 +109,17 @@ class Practice {
   final String? remoteId;
   final String ru;
   final String en;
+  // A step can still have a duration inside a composite when its own
+  // standalone action is a bell or manual logging.
   final bool timed;
+  final bool manualOnly;
+  final PracticeReminder? reminder;
+  PracticeTimerMode get timerMode => reminder != null
+      ? PracticeTimerMode.reminder
+      : timed && !manualOnly
+      ? PracticeTimerMode.timer
+      : PracticeTimerMode.none;
+  bool get hasTimer => timerMode == PracticeTimerMode.timer;
   final bool supportsTicks;
   final bool ticksByDefault;
   final PointsFormula defaultFormula;
@@ -116,7 +134,7 @@ class Practice {
 
   String title(bool russian) => russian ? ru : en;
   PointsSource get metric => defaultFormula.source;
-  bool get usesMinutes => timed || metric == PointsSource.minutes;
+  bool get usesMinutes => hasTimer || metric == PointsSource.minutes;
 
   Map<String, Object?> toMap() => {
     'id': id.isEmpty ? null : id,
@@ -124,6 +142,8 @@ class Practice {
     'ru': ru,
     'en': en,
     'timed': timed,
+    if (manualOnly) 'manualOnly': true,
+    'reminder': reminder?.settings,
     'supportsTicks': supportsTicks,
     'ticksByDefault': ticksByDefault,
     'source': metric.name,
@@ -133,33 +153,29 @@ class Practice {
     if (isComposite) 'steps': steps.map((step) => step.toMap()).toList(),
   };
 
-  Practice withSteps(List<PracticeStep> steps) => Practice(
+  Practice withSteps(List<PracticeStep> steps) => _copy(steps: steps);
+  Practice withReminder(PracticeReminder reminder) => _copy(reminder: reminder);
+  Practice asArchived() => _copy(archived: true);
+
+  Practice _copy({
+    List<PracticeStep>? steps,
+    PracticeReminder? reminder,
+    bool? archived,
+  }) => Practice(
     id,
     ru,
     en,
     setId: setId,
     remoteId: remoteId,
     timed: timed,
+    manualOnly: manualOnly,
+    reminder: reminder ?? this.reminder,
     supportsTicks: supportsTicks,
     ticksByDefault: ticksByDefault,
     defaultFormula: defaultFormula,
     unitLabel: unitLabel,
-    archived: archived,
-    steps: steps,
-  );
-
-  Practice asArchived() => Practice(
-    id,
-    ru,
-    en,
-    setId: setId,
-    timed: timed,
-    supportsTicks: supportsTicks,
-    ticksByDefault: ticksByDefault,
-    defaultFormula: defaultFormula,
-    unitLabel: unitLabel,
-    archived: true,
-    steps: steps,
+    archived: archived ?? this.archived,
+    steps: steps ?? this.steps,
   );
 }
 
@@ -172,11 +188,10 @@ extension PracticeOrder on Iterable<Practice> {
   Map<String, List<Practice>> groupedBySet(Map<String, PracticeSet> sets) {
     final groups = <String, List<Practice>>{
       defaultSetId: [],
-      for (final id in sets.keys)
-        if (id != scheduleSetId) id: [],
+      scheduleSetId: [],
+      for (final id in sets.keys) id: [],
     };
     for (final practice in this) {
-      if (practice.setId == scheduleSetId) continue;
       // The catalog shows legacy practices with no known set under My practices.
       (groups[practice.setId] ?? groups[defaultSetId]!).add(practice);
     }
@@ -302,6 +317,7 @@ class DiaryEntry {
     : id = row['id'] as int,
       practiceId = row['practice_id'] as String,
       compositeId = row['composite_id'] as String?,
+      alarmId = row['alarm_id'] as String?,
       runId = row['run_id'] as String?,
       day = row['day'] as String,
       startTime = switch (row['start_minute']) {
@@ -327,6 +343,7 @@ class DiaryEntry {
   final int id;
   final String practiceId;
   final String? compositeId;
+  final String? alarmId;
   final String? runId;
   final String day;
   final TimeOfDay startTime;
@@ -346,6 +363,25 @@ class DiaryDay {
 
   final DateTime day;
   final int count;
+}
+
+class PracticeReminder {
+  const PracticeReminder({
+    this.minutes = 30,
+    this.sound = 'soft_bell',
+    this.enabled = false,
+  });
+
+  PracticeReminder.from(Map row)
+    : minutes = row['minutes'] as int,
+      sound = row['sound'] as String,
+      enabled = (row['startedAt'] as int? ?? 0) > 0;
+
+  final int minutes;
+  final String sound;
+  final bool enabled;
+
+  Map<String, Object> get settings => {'minutes': minutes, 'sound': sound};
 }
 
 class TimerSettings {
@@ -390,7 +426,7 @@ enum TimerFocus { minutes, seconds }
 
 const defaultSetId = 'default';
 
-/// Personal sessions can combine several sets and are never exported.
+/// Persisted id of the built-in personal composites, including older sessions.
 const scheduleSetId = 'schedule';
 
 class PracticeSet {
@@ -465,7 +501,16 @@ class DiaryPreferences {
           entry.key as String: PointsFormula.from(
             entry.value as Map<Object?, Object?>,
           ),
-      };
+      } {
+    // Includes reminders for built-ins without a saved practice override.
+    for (final item in (row['reminders'] as List? ?? const []).cast<Map>()) {
+      final id = item['practiceId'] as String;
+      final practice = catalog[id];
+      if (practice != null) {
+        catalog[id] = practice.withReminder(PracticeReminder.from(item));
+      }
+    }
+  }
 
   final Set<String> active;
   final String? language;
@@ -539,6 +584,14 @@ class DiaryStore {
   Future<void> setTimerFocus(TimerFocus focus) =>
       _database.invokeMethod('setTimerFocus', {'focus': focus.name});
 
+  Future<PracticeReminder> setPracticeReminder(String id, bool enabled) async {
+    final row = await _database.invokeMapMethod('setPracticeReminder', {
+      'practiceId': id,
+      'enabled': enabled,
+    });
+    return PracticeReminder.from(row!);
+  }
+
   Future<void> setTimerSettings(String id, TimerSettings settings) =>
       _database.invokeMethod('setTimerSettings', {
         'id': id,
@@ -609,6 +662,7 @@ class DiaryStore {
     required int rating,
     required TimeOfDay startTime,
     DiaryEntry? editing,
+    String? alarmId,
     DateTime? newEntryDay,
     int? durationMinutes,
     bool measured = false,
@@ -619,6 +673,7 @@ class DiaryStore {
   }) async {
     await _database.invokeMethod('save', {
       'id': editing?.id,
+      'alarm_id': ?alarmId,
       'start_minute': startTime.hour * 60 + startTime.minute,
       if (newEntryDay != null) 'day': dayKey(newEntryDay),
       'practice_id': practice.id,
@@ -638,11 +693,13 @@ class DiaryStore {
     String practiceId,
     List<Map<String, Object?>> entries, {
     Practice? updatedPlan,
+    String? alarmId,
   }) async {
     final run = await _database.invokeMethod<String>('saveComposite', {
       'practiceId': practiceId,
       'entries': entries,
       'updatedPlan': ?updatedPlan?.toMap(),
+      'alarm_id': ?alarmId,
     });
     UiSounds.play(UiSound.check);
     return run!;
@@ -658,9 +715,11 @@ class DiaryStore {
     required int? intervalSeconds,
     required int? wakeSeconds,
     required bool russian,
+    String? alarmId,
     List<Map<String, Object?>>? steps,
   }) => _timer.invokeMethod('start', {
     'steps': ?steps,
+    'alarmId': ?alarmId,
     'practiceId': practiceId,
     'intervalSeconds': intervalSeconds,
     'wakeSeconds': wakeSeconds,

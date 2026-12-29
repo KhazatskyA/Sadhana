@@ -94,7 +94,7 @@ void main() {
       await tap(find.byType(BackButton));
       await tap(find.text('Schedule').last);
       await tap(find.text('New session'));
-      await tap(find.text('Add a practice'));
+      await tap(find.text('Choose practice'));
       await tap(find.text('My practices'));
       await tap(find.text('Evening').last);
       expect(count(2), findsOneWidget);
@@ -219,7 +219,7 @@ void main() {
       expect(find.text('Enter a name'), findsOneWidget);
       await enter('Russian name', 'Отжимания');
       await enter('English name', 'Push-ups');
-      await tap(find.widgetWithText(SwitchListTile, 'Timer'));
+      await tap(find.text('Regular timer'));
       await tap(find.widgetWithText(SwitchListTile, 'Interval ticks'));
       await tap(find.byType(DropdownButton<PointsSource>));
       await tap(find.text('Custom unit').last);
@@ -269,7 +269,7 @@ void main() {
       );
       await enter('English name', 'Strength');
       await enter('What the number means', 'sets');
-      await tap(find.widgetWithText(SwitchListTile, 'Timer'));
+      await tap(find.text('No timer'));
       await tap(save);
       expect(catalog['custom_test']?['ru'], 'Отжимания');
       await tap(find.byType(BackButton));

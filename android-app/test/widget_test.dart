@@ -268,6 +268,7 @@ void main() {
     expect(find.text('No entries yet'), findsOneWidget);
     await tap(find.byType(BackButton));
     await tap(find.byTooltip('Log practice'));
+    expect(find.widgetWithText(PickerFieldRow, 'Start time'), findsOneWidget);
     await tap(find.text('Start time'));
     Navigator.pop(
       tester.element(find.byType(TimePickerDialog)),
@@ -725,7 +726,13 @@ void main() {
     await pickNumber(tester, 'Sound interval', {'whole-1': 7});
     await pickNumber(tester, 'Sound alarm after', {'whole-1': 8});
     await tap(find.text('Start'));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Discard this session?'), findsOneWidget);
+    await tap(find.text('Stay'));
+    expect(find.text('Stop'), findsOneWidget);
     await tap(cancel);
+    await tap(find.text('Discard'));
 
     await openTimer('Third Lesson');
     expect(checked(wake), isTrue);
@@ -743,7 +750,8 @@ void main() {
     await pickNumber(tester, 'Sound alarm after', {'whole-1': 9});
     await tap(wake);
     await tap(find.text('Start'));
-    await tap(cancel);
+    await tap(find.byType(BackButton));
+    await tap(find.text('Discard'));
 
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(const SadhanaApp());

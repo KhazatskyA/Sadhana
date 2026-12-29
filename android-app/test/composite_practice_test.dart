@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sadhana/composite_practice.dart';
 import 'package:sadhana/diary.dart';
 import 'package:sadhana/main.dart';
+import 'package:sadhana/number_picker.dart';
+import 'package:sadhana/ui.dart';
 
 import 'picker_helpers.dart';
 
@@ -20,6 +24,10 @@ class _Diary {
   int? elapsed;
   bool announced = false;
   bool failSave = false;
+  bool failFinish = false;
+  bool openToday = false;
+  String? startFromAlarm;
+  int finishCalls = 0;
   bool paused = false;
   final timerCalls = <String>[];
   final savedAlarms = <Map>[];
@@ -50,9 +58,12 @@ class _Diary {
     const alarms = MethodChannel('dev.sadhana.diary/alarms');
     messenger.setMockMethodCallHandler(
       alarms,
-      (call) async => call.method == 'permissions'
-          ? {'exact': true, 'notifications': true}
-          : false,
+      (call) async => switch (call.method) {
+        'permissions' => {'exact': true, 'notifications': true},
+        'consumeStartSession' => startFromAlarm,
+        'consumeOpenToday' => openToday,
+        _ => false,
+      },
     );
     addTearDown(() => messenger.setMockMethodCallHandler(alarms, null));
     const db = MethodChannel('dev.sadhana.diary/database');
@@ -129,6 +140,7 @@ class _Diary {
               'offset_minutes': 0,
               'measured': row['measured'] == true ? 1 : 0,
               'composite_id': 'custom_plan',
+              'alarm_id': call.arguments['alarm_id'],
               'run_id': 'one',
             });
           }
@@ -158,7 +170,7 @@ class _Diary {
           return null;
         case 'elapsed':
           return elapsed;
-        case 'next' || 'completeStep':
+        case 'completeStep':
           final index = call.arguments['step'] as int;
           final offset = timerSteps
               .take(index)
@@ -166,7 +178,6 @@ class _Diary {
           timerSteps[index].addAll({
             'seconds': elapsed! - offset,
             'open': false,
-            'skipped': call.method == 'next',
           });
           return null;
         case 'pause' || 'resume':
@@ -174,6 +185,8 @@ class _Diary {
           paused = call.method == 'pause';
           return null;
         case 'finish':
+          finishCalls++;
+          if (failFinish) throw PlatformException(code: 'timer');
           final result = elapsed;
           elapsed = null;
           return result;
@@ -274,10 +287,23 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('old reminders of single practices become a session', (
+  testWidgets('single practice alarms stay linked to the original practice', (
     tester,
   ) async {
     final diary = _Diary()..alarmPractices = ['guru_sakash'];
+    await diary.open(tester, mixed: true);
+    expect(diary.savedAlarms, isEmpty);
+    expect(find.text('Guru Sakash'), findsOneWidget);
+    await tester.tapVisible(find.text('Schedule').last);
+    expect(find.text('Guru Sakash'), findsOneWidget);
+    expect(find.text('Morning'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('legacy multi-practice alarms keep their session', (
+    tester,
+  ) async {
+    final diary = _Diary()..alarmPractices = ['guru_sakash', 'lesson_2'];
     await diary.open(tester, mixed: true);
     expect(diary.savedAlarms.single['practices'], [
       {'id': 'custom_new', 'ru': 'Занятие 8:00', 'en': 'Session 8:00'},
@@ -293,12 +319,15 @@ void main() {
     await tester.tapVisible(find.byTooltip('Открыть занятие'));
     await tester.tapVisible(find.text('Начать'));
     expect(diary.start!['russian'], true);
+    expect(diary.start!['alarmId'], 'alarm');
     expect(diary.start!['steps'][1]['title'], 'Четвёртый урок');
     expect(diary.start!['steps'][1]['intervalSeconds'], 30);
     expect(find.text('01:00'), findsOneWidget);
-    await tester.tapVisible(find.text('Пауза'));
+    expect(find.text('Пауза'), findsNothing);
+    await tester.tapVisible(find.byTooltip('Пауза'));
     expect(diary.timerCalls, ['pause']);
-    await tester.tapVisible(find.text('Продолжить'));
+    expect(find.text('Продолжить'), findsNothing);
+    await tester.tapVisible(find.byTooltip('Продолжить'));
     expect(diary.timerCalls, ['pause', 'resume']);
     diary.elapsed = 62;
     await tester.pump(const Duration(seconds: 1));
@@ -314,6 +343,13 @@ void main() {
     expect(find.text('Отмена'), findsOneWidget);
     expect(find.byTooltip('Ещё действия'), findsNothing);
     await tester.tapVisible(find.text('Четвёртый урок'));
+    final start = find.widgetWithText(PickerFieldRow, 'Время начала');
+    final duration = find.widgetWithText(PickerFieldRow, 'Длительность');
+    expect(tester.getSize(start), tester.getSize(duration));
+    expect(
+      tester.getBottomLeft(start).dy,
+      lessThan(tester.getTopLeft(duration).dy),
+    );
     await tester.tapVisible(find.text('Время начала'));
     Navigator.pop(
       tester.element(find.byType(TimePickerDialog)),
@@ -325,6 +361,7 @@ void main() {
     expect(diary.entries, isEmpty);
     await tester.tapVisible(find.text('Сохранить'));
     expect(diary.entries.every((e) => e['measured'] == 1), isTrue);
+    expect(diary.entries.every((e) => e['alarm_id'] == 'alarm'), isTrue);
     expect(diary.entries.map((e) => e['practice_id']), [
       'kirtan',
       'lesson_4',
@@ -347,6 +384,34 @@ void main() {
   });
 
   testWidgets(
+    'compact timer controls fit in the bottom bar on a narrow phone',
+    (tester) async {
+      final diary = _Diary();
+      await diary.open(tester, language: 'ru');
+      await tester.tapVisible(find.byTooltip('Открыть занятие'));
+      await tester.tapVisible(find.text('Начать'));
+      tester.view.physicalSize = const Size(320, 720);
+      await tester.pumpAndSettle();
+      final bar = find.byType(BottomActionBar);
+      final pause = find.widgetWithIcon(IconButton, Icons.pause_rounded);
+      final next = find.widgetWithText(OutlinedButton, 'Дальше');
+      final finish = find.widgetWithText(OutlinedButton, 'Завершить');
+      for (final control in [pause, next, finish]) {
+        expect(find.descendant(of: bar, matching: control), findsOneWidget);
+      }
+      expect(tester.getSize(pause).width, lessThan(tester.getSize(next).width));
+      await tester.tapVisible(pause);
+      expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+      expect(tester.widget<OutlinedButton>(next).enabled, isFalse);
+      await tester.tapVisible(finish);
+      expect(find.text('Завершить занятие сейчас?'), findsOneWidget);
+      await tester.tapVisible(find.text('Отмена'));
+      expect(diary.paused, isTrue);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
     'Next can finish timed steps early, including a very short step',
     (tester) async {
       final diary = _Diary();
@@ -355,19 +420,15 @@ void main() {
       await tester.tapVisible(find.text('Начать'));
       diary.elapsed = 12;
       await tester.tapVisible(find.text('Дальше'));
-      await tester.tapVisible(find.text('Отмена'));
-      expect(find.text('00:48'), findsOneWidget);
-      expect(diary.timerSteps.first['seconds'], 60);
-      await tester.tapVisible(find.text('Дальше'));
-      await tester.tapVisible(find.text('Завершить досрочно'));
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.text('00:12'), findsOneWidget);
       expect(find.text('03:00'), findsOneWidget);
       diary.elapsed = 112;
       await tester.tapVisible(find.text('Дальше'));
-      await tester.tapVisible(find.text('Завершить досрочно'));
+      expect(find.text('01:40'), findsOneWidget);
       expect(find.text('02:00'), findsOneWidget);
       diary.elapsed = 150;
       await tester.tapVisible(find.text('Дальше'));
-      await tester.tapVisible(find.text('Пропустить'));
       diary.announced = true;
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
@@ -375,8 +436,9 @@ void main() {
         tester
             .widgetList<Checkbox>(find.byType(Checkbox))
             .map((box) => box.value),
-        [true, true, false],
+        [true, true, true],
       );
+      await tester.tapVisible(find.byType(Checkbox).last);
       expect(diary.entries, isEmpty);
       await tester.tapVisible(find.text('Сохранить'));
       expect(diary.entries.map((e) => e['practice_id']), [
@@ -389,99 +451,236 @@ void main() {
     },
   );
 
-  testWidgets('the Next menu closes when the timer moves to the next step', (
+  testWidgets('Next preserves explicit skips from an older session', (
     tester,
   ) async {
     final diary = _Diary();
     await diary.open(tester);
     await tester.tapVisible(find.byTooltip('Open session'));
     await tester.tapVisible(find.text('Start'));
-    await tester.tapVisible(find.text('Next'));
-    expect(find.text('Finish early'), findsOneWidget);
-    expect(find.text('Skip'), findsOneWidget);
-    diary.elapsed = 60;
+    diary.timerSteps.first.addAll({'seconds': 10, 'skipped': true});
+    diary.elapsed = 45;
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
-    expect(find.text('Skip'), findsNothing);
-    expect(find.text('03:00'), findsOneWidget);
-    expect(diary.timerSteps[1]['seconds'], 180);
+    await tester.tapVisible(find.text('Next'));
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.text('00:35'), findsOneWidget);
+    expect(find.text('02:00'), findsOneWidget);
+    await tester.tapVisible(find.text('Finish'));
+    await tester.tapVisible(find.widgetWithText(FilledButton, 'Finish'));
+    expect(
+      tester
+          .widgetList<Checkbox>(find.byType(Checkbox))
+          .map((box) => box.value),
+      [false, true],
+    );
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets(
-    'immediate and later skips survive reopening and leave the last repeat checked',
-    (tester) async {
-      final diary = _Diary();
-      await diary.open(tester, language: 'ru');
-      await tester.tapVisible(find.byTooltip('Открыть занятие'));
-      await tester.tapVisible(find.text('Начать'));
-      await tester.tapVisible(find.text('Дальше'));
-      await tester.tapVisible(find.text('Пропустить'));
-      expect(find.text('Пропущено'), findsOneWidget);
-      expect(find.text('03:00'), findsOneWidget);
-      diary.elapsed = 75;
-      await tester.tapVisible(find.text('Дальше'));
-      await tester.tapVisible(find.text('Пропустить'));
-      expect(find.text('Пропущено'), findsNWidgets(2));
-      expect(find.text('02:00'), findsOneWidget);
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      await tester.tapVisible(find.byTooltip('Открыть занятие'));
-      expect(find.text('Пропущено'), findsNWidgets(2));
-      diary.elapsed = 195;
-      diary.announced = true;
-      await tester.pump(const Duration(seconds: 1));
-      await tester.pumpAndSettle();
-      final boxes = find.byType(Checkbox);
-      expect(tester.widgetList<Checkbox>(boxes).map((box) => box.value), [
-        false,
-        false,
-        true,
-      ]);
-      expect(find.text('2 мин'), findsOneWidget);
-      await tester.tapVisible(find.text('Сохранить'));
-      expect(diary.entries.single['practice_id'], 'kirtan');
-      expect(diary.entries.single['duration_seconds'], 120);
-      expect(diary.entries.single['measured'], 1);
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
+  testWidgets('Next keeps even zero-second steps checked after app restart', (
+    tester,
+  ) async {
+    final diary = _Diary();
+    await diary.open(tester, language: 'ru');
+    await tester.tapVisible(find.byTooltip('Открыть занятие'));
+    await tester.tapVisible(find.text('Начать'));
+    await tester.tapVisible(find.text('Дальше'));
+    expect(find.text('Пропущено'), findsNothing);
+    expect(find.text('00:00'), findsOneWidget);
+    expect(find.text('03:00'), findsOneWidget);
+    diary.elapsed = 75;
+    await tester.tapVisible(find.text('Дальше'));
+    expect(find.text('Пропущено'), findsNothing);
+    expect(find.text('01:15'), findsOneWidget);
+    expect(find.text('02:00'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(const SadhanaApp());
+    await tester.pumpAndSettle();
+    expect(find.text('00:00'), findsOneWidget);
+    expect(find.text('01:15'), findsOneWidget);
+    diary.elapsed = 195;
+    diary.announced = true;
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    final boxes = find.byType(Checkbox);
+    expect(tester.widgetList<Checkbox>(boxes).map((box) => box.value), [
+      true,
+      true,
+      true,
+    ]);
+    await tester.tapVisible(boxes.first);
+    await tester.tapVisible(boxes.at(1));
+    expect(find.text('2 мин'), findsOneWidget);
+    await tester.tapVisible(find.text('Сохранить'));
+    expect(diary.entries.single['practice_id'], 'kirtan');
+    expect(diary.entries.single['duration_seconds'], 120);
+    expect(diary.entries.single['measured'], 1);
+    await tester.pumpWidget(const SizedBox());
+  });
 
-  testWidgets(
-    'open steps can be completed and a skipped last step can be restored',
-    (tester) async {
-      final diary = _Diary();
-      diary.practice!['steps'] = [
-        for (final step in plan) step.withSeconds(0).toMap(),
-      ];
-      await diary.open(tester, language: 'ru');
-      await tester.tapVisible(find.byTooltip('Открыть занятие'));
-      await tester.tapVisible(find.text('Начать'));
-      diary.elapsed = 10;
-      expect(find.text('Выполнено'), findsOneWidget);
-      await tester.tapVisible(find.text('Дальше'));
-      await tester.tapVisible(find.text('Завершить этап'));
-      await tester.tapVisible(find.text('Дальше'));
-      await tester.tapVisible(find.text('Пропустить'));
-      diary.elapsed = 100;
-      await tester.tapVisible(find.text('Дальше'));
-      await tester.tapVisible(find.text('Пропустить'));
-      diary.announced = true;
-      await tester.pump(const Duration(seconds: 1));
+  testWidgets('Next completes open steps in one tap, including the last step', (
+    tester,
+  ) async {
+    final diary = _Diary();
+    diary.practice!['steps'] = [
+      for (final step in plan) step.withSeconds(0).toMap(),
+    ];
+    await diary.open(tester, language: 'ru');
+    await tester.tapVisible(find.byTooltip('Открыть занятие'));
+    await tester.tapVisible(find.text('Начать'));
+    diary.elapsed = 10;
+    expect(find.text('Выполнено'), findsNothing);
+    await tester.tapVisible(find.text('Дальше'));
+    expect(find.text('00:10'), findsOneWidget);
+    await tester.tapVisible(find.text('Дальше'));
+    diary.elapsed = 100;
+    await tester.tapVisible(find.text('Дальше'));
+    diary.announced = true;
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    final boxes = find.byType(Checkbox);
+    expect(tester.widgetList<Checkbox>(boxes).map((box) => box.value), [
+      true,
+      true,
+      true,
+    ]);
+    await tester.tapVisible(boxes.at(1));
+    await tester.tapVisible(find.text('Сохранить'));
+    expect(diary.entries.map((e) => e['practice_id']), ['kirtan', 'kirtan']);
+    expect(diary.entries.map((e) => e['duration_seconds']), [0, 120]);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('back asks before discarding a running or paused session', (
+    tester,
+  ) async {
+    final diary = _Diary();
+    await diary.open(tester, language: 'ru');
+    await tester.tapVisible(find.byTooltip('Открыть занятие'));
+    await tester.tapVisible(find.byType(BackButton));
+    expect(find.byType(AlertDialog), findsNothing);
+    await tester.tapVisible(find.byTooltip('Открыть занятие'));
+    await tester.tapVisible(find.text('Начать'));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Отменить таймер?'), findsOneWidget);
+    expect(diary.finishCalls, 0);
+    diary.elapsed = 10;
+    await tester.tapVisible(find.text('Остаться'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('00:50'), findsOneWidget);
+    await tester.tapVisible(find.byTooltip('Пауза'));
+    await tester.tapVisible(find.byType(BackButton));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Продолжить'), findsOneWidget);
+    expect(diary.finishCalls, 0);
+    await tester.tapVisible(find.byType(BackButton));
+    await tester.tapVisible(find.text('Выйти'));
+    expect(diary.finishCalls, 1);
+    expect(diary.elapsed, isNull);
+    expect(diary.entries, isEmpty);
+    expect(find.text('Итог занятия'), findsNothing);
+    expect(find.byTooltip('Открыть занятие'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the timer can finish while the exit dialog is open', (
+    tester,
+  ) async {
+    final diary = _Diary();
+    await diary.open(tester);
+    await tester.tapVisible(find.byTooltip('Open session'));
+    await tester.tapVisible(find.text('Start'));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    diary.elapsed = 360;
+    diary.announced = true;
+    await tester.pump(const Duration(seconds: 1));
+    expect(diary.finishCalls, 0);
+    await tester.tapVisible(find.text('Stay'));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('Session summary'), findsOneWidget);
+    expect(diary.finishCalls, 1);
+    expect(diary.entries, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('an alarm on cold start restores the paused timer', (
+    tester,
+  ) async {
+    final diary = _Diary()
+      ..openToday = true
+      ..paused = true
+      ..elapsed = 15
+      ..timerSteps = [for (final step in plan) step.toMap()];
+    await diary.open(tester);
+    expect(find.byTooltip('Resume'), findsOneWidget);
+    expect(find.text('00:45'), findsOneWidget);
+    expect(diary.finishCalls, 0);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tapVisible(find.text('Discard'));
+    expect(diary.elapsed, isNull);
+    expect(diary.finishCalls, 1);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('discard failure leaves the session on screen for retry', (
+    tester,
+  ) async {
+    final diary = _Diary()..failFinish = true;
+    await diary.open(tester);
+    await tester.tapVisible(find.byTooltip('Open session'));
+    await tester.tapVisible(find.text('Start'));
+    await tester.tapVisible(find.byType(BackButton));
+    await tester.tapVisible(find.text('Discard'));
+    expect(find.text('Timer error. Try again.'), findsOneWidget);
+    expect(diary.elapsed, 0);
+    diary.failFinish = false;
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tapVisible(find.text('Discard'));
+    expect(diary.elapsed, isNull);
+    expect(find.byTooltip('Open session'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('alarm navigation asks before replacing the running timer', (
+    tester,
+  ) async {
+    final diary = _Diary();
+    await diary.open(tester);
+    await tester.tapVisible(find.byTooltip('Open session'));
+    await tester.tapVisible(find.text('Start'));
+    diary.elapsed = 15;
+    diary.openToday = true;
+    Future<void> alarm() async {
+      unawaited(
+        tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          'dev.sadhana.diary/alarms',
+          const StandardMethodCodec().encodeMethodCall(
+            const MethodCall('openToday'),
+          ),
+          (_) {},
+        ),
+      );
       await tester.pumpAndSettle();
-      final boxes = find.byType(Checkbox);
-      expect(tester.widgetList<Checkbox>(boxes).map((box) => box.value), [
-        true,
-        false,
-        false,
-      ]);
-      await tester.tapVisible(boxes.last);
-      await tester.tapVisible(find.text('Сохранить'));
-      expect(diary.entries.map((e) => e['practice_id']), ['kirtan', 'kirtan']);
-      expect(diary.entries.map((e) => e['duration_seconds']), [0, 120]);
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
+    }
+
+    await alarm();
+    await tester.tapVisible(find.text('Stay'));
+    expect(diary.finishCalls, 0);
+    expect(diary.elapsed, 15);
+    diary.startFromAlarm = 'custom_plan';
+    await alarm();
+    await tester.tapVisible(find.text('Discard'));
+    expect(diary.finishCalls, 1);
+    expect(diary.elapsed, 0);
+    expect(find.text('01:00'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('each repeat can be unchecked separately after the timer', (
     tester,

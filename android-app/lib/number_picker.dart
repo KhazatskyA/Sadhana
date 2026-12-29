@@ -68,12 +68,39 @@ class NumberPickerField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final text = value == null
-        ? context.textFor('Не указано', 'Not set')
-        : context.number(
-            value!,
-            decimals: math.max(decimalPlaces, _fractionDigits(value!)),
-          );
+    return PickerFieldRow(
+      label: label,
+      value: value == null
+          ? null
+          : context.number(
+              value!,
+              decimals: math.max(decimalPlaces, _fractionDigits(value!)),
+            ),
+      suffix: suffix,
+      onTap: enabled ? () => _open(context) : null,
+    );
+  }
+}
+
+/// Shared appearance for values edited in a number or time picker.
+class PickerFieldRow extends StatelessWidget {
+  const PickerFieldRow({
+    required this.label,
+    required this.value,
+    required this.onTap,
+    this.suffix,
+    super.key,
+  });
+
+  final String label;
+  final String? value;
+  final String? suffix;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = value ?? context.textFor('Не указано', 'Not set');
+    final enabled = onTap != null;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final muted = colors.onSurfaceVariant;
@@ -97,7 +124,7 @@ class NumberPickerField extends StatelessWidget {
             seed: 6,
           ),
           child: InkWell(
-            onTap: enabled ? () => _open(context) : null,
+            onTap: onTap,
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 52),
               child: Padding(

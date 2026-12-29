@@ -21,6 +21,7 @@ class PracticeSetScreen extends StatefulWidget {
     required this.catalog,
     required this.onChange,
     required this.onPracticeSaved,
+    required this.onLaunch,
     required this.formulas,
     required this.onFormulaChanged,
     super.key,
@@ -36,6 +37,7 @@ class PracticeSetScreen extends StatefulWidget {
   final TimerSettings Function(Practice) settingsFor;
   final Future<void> Function(String, bool) onChange;
   final Future<Practice> Function(Practice) onPracticeSaved;
+  final Future<void> Function(Practice) onLaunch;
 
   @override
   State<PracticeSetScreen> createState() => _PracticeSetScreenState();
@@ -45,9 +47,9 @@ class _PracticeSetScreenState extends State<PracticeSetScreen> {
   late final Set<String> _selection = {...widget.initial};
   final Set<String> _pending = {};
   late final _formulas = {...widget.formulas};
-  late final _catalog = {...widget.catalog};
+  bool get _personal => widget.set.id == scheduleSetId;
   Map<String, Practice> get _current => {
-    for (final p in _catalog.values)
+    for (final p in widget.catalog.values)
       if (p.setId == widget.set.id ||
           widget.set.id == defaultSetId &&
               p.setId != scheduleSetId &&
@@ -59,7 +61,7 @@ class _PracticeSetScreenState extends State<PracticeSetScreen> {
     Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => PracticeEditor(
-          catalog: _current,
+          catalog: _personal ? widget.catalog : _current,
           audioButton: widget.audioButton,
           settingsFor: widget.settingsFor,
           setId: widget.set.id,
@@ -76,7 +78,6 @@ class _PracticeSetScreenState extends State<PracticeSetScreen> {
     final saved = await widget.onPracticeSaved(changes);
     if (!mounted) return;
     setState(() {
-      _catalog[saved.id] = saved;
       if (saved.archived) {
         _selection.remove(saved.id);
       } else if (changes.id.isEmpty) {
@@ -85,8 +86,14 @@ class _PracticeSetScreenState extends State<PracticeSetScreen> {
     });
   }
 
+  Future<void> _launch(Practice practice) async {
+    await widget.onLaunch(practice);
+    // The timer can save a revised plan.
+    if (mounted) setState(() {});
+  }
+
   Future<void> _deletePractice(Practice practice) async {
-    if (!await confirmPracticeDeletion(context, practice, _catalog) ||
+    if (!await confirmPracticeDeletion(context, practice, widget.catalog) ||
         !mounted) {
       return;
     }
@@ -178,7 +185,16 @@ class _PracticeSetScreenState extends State<PracticeSetScreen> {
             style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
             icon: const Icon(Icons.add_rounded),
             onPressed: _editPractice,
-            label: Text(context.textFor('Добавить практику', 'Add practice')),
+            label: OneLine(
+              Text(
+                _personal
+                    ? context.textFor(
+                        'Создать составную практику',
+                        'Create composite practice',
+                      )
+                    : context.textFor('Добавить практику', 'Add practice'),
+              ),
+            ),
           ),
         ],
       ),
@@ -247,7 +263,11 @@ class _PracticeSetScreenState extends State<PracticeSetScreen> {
                     secondary: PracticeMark(practice),
                     title: Text(context.practiceTitle(practice)),
                     subtitle: Text(
-                      practice.isComposite
+                      practice.reminder != null
+                          ? context.timerDescription(practice)
+                          : _personal
+                          ? sessionSteps(context, practice, widget.catalog)
+                          : practice.isComposite
                           ? context.textFor(
                               'Этапов — ${practice.steps.length} · ${context.minutesText(practice.totalSeconds ~/ 60)}',
                               'Steps — ${practice.steps.length} · ${context.minutesText(practice.totalSeconds ~/ 60)}',
@@ -305,7 +325,17 @@ class _PracticeSetScreenState extends State<PracticeSetScreen> {
                             ],
                           ),
                         ),
-                        if (!practice.isComposite) widget.audioButton(practice),
+                        if (practice.isComposite && practice.hasTimer)
+                          IconButton(
+                            tooltip: context.textFor(
+                              'Открыть таймер',
+                              'Open timer',
+                            ),
+                            icon: const Icon(Icons.play_arrow_rounded),
+                            onPressed: pending ? null : () => _launch(practice),
+                          )
+                        else if (!practice.isComposite)
+                          widget.audioButton(practice),
                         IconButton(
                           tooltip: context.textFor(
                             'Удалить практику',
@@ -345,6 +375,9 @@ class TodayScreen extends StatelessWidget {
     required this.onExpandSet,
     required this.catalog,
     required this.onCatalog,
+    required this.onReminder,
+    required this.pendingReminders,
+    required this.exactAllowed,
     required this.onNew,
     required this.onTimer,
     required this.onPracticeEntries,
@@ -371,6 +404,9 @@ class TodayScreen extends StatelessWidget {
   final ValueChanged<String?> onExpandSet;
   final Map<String, Practice> catalog;
   final VoidCallback onCatalog;
+  final ValueChanged<Practice> onReminder;
+  final Set<String> pendingReminders;
+  final bool exactAllowed;
   final ValueChanged<Practice> onNew;
   final ValueChanged<Practice> onTimer;
   final ValueChanged<Practice> onPracticeEntries;
@@ -383,7 +419,7 @@ class TodayScreen extends StatelessWidget {
   final VoidCallback? onSchedule;
 
   /// Opens a session's plan (or, yesterday, logs it).
-  final ValueChanged<Practice>? onSession;
+  final void Function(ScheduledSession, bool manual)? onSession;
   final VoidCallback? onHistory;
 
   /// The time of day the schedule is compared with; now if null.
@@ -396,9 +432,9 @@ class TodayScreen extends StatelessWidget {
         .where(
           (practice) =>
               !practice.archived &&
-              practice.setId != scheduleSetId &&
               !scheduledIds.contains(practice.id) &&
-              active.contains(practice.id),
+              (active.contains(practice.id) ||
+                  (!isYesterday && practice.reminder?.enabled == true)),
         )
         .toList();
     final groups = enabled.groupedBySet(sets);
@@ -417,11 +453,63 @@ class TodayScreen extends StatelessWidget {
       0,
       (total, entry) => total + (entry.durationMinutes ?? 0),
     );
-    final doneSessions = sessions
-        .where((session) => byPractice.containsKey(session.practice.id))
-        .length;
+    // Older entries have no alarm id. Count them only for the first
+    // occurrence that day, never for every alarm of the same practice.
+    final firstAlarm = <String, String>{};
+    final targets = <String, String>{};
+    for (final session in sessions) {
+      final id = session.practice.id;
+      firstAlarm.putIfAbsent(id, () => session.alarm.id);
+      targets[session.alarm.id] = id;
+    }
+    final byAlarm = <String, List<DiaryEntry>>{};
+    for (final entry in entries) {
+      final id = entry.compositeId ?? entry.practiceId;
+      final alarm = entry.alarmId ?? firstAlarm[id];
+      if (alarm != null && targets[alarm] == id) {
+        (byAlarm[alarm] ??= []).add(entry);
+      }
+    }
+    final doneSessions = byAlarm.length;
     final clock = now ?? DateTime.now();
     final minuteNow = clock.hour * 60 + clock.minute;
+
+    Widget? bell(Practice practice) {
+      final reminder = practice.reminder;
+      if (isYesterday || reminder == null) return null;
+      final running = reminder.enabled && exactAllowed;
+      final color = running
+          ? theme.colorScheme.secondary
+          : theme.colorScheme.onSurfaceVariant;
+      final interval = context.minutesText(reminder.minutes);
+      return Semantics(
+        toggled: running,
+        child: IconButton(
+          tooltip: running
+              ? context.textFor(
+                  'Выключить напоминание · $interval',
+                  'Turn off reminder · $interval',
+                )
+              : context.textFor(
+                  'Включить напоминание · $interval',
+                  'Turn on reminder · $interval',
+                ),
+          style: IconButton.styleFrom(
+            foregroundColor: color,
+            side: BorderSide(color: color, width: 1.2),
+          ),
+          onPressed: pendingReminders.contains(practice.id)
+              ? null
+              : () => onReminder(practice),
+          icon: Icon(
+            running
+                ? Icons.notifications_active_rounded
+                : Icons.notifications_none_rounded,
+            color: color,
+          ),
+        ),
+      );
+    }
 
     Widget section(
       TodaySection key,
@@ -478,12 +566,16 @@ class TodayScreen extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: Space.s),
                 child: _SessionRow(
                   session: session,
-                  entries: byPractice[session.practice.id] ?? const [],
+                  bell: bell(session.practice),
+                  entries: byAlarm[session.alarm.id] ?? const [],
                   isYesterday: isYesterday,
-                  due: !isYesterday && (session.minute ?? 0) <= minuteNow,
+                  due: !isYesterday && session.minute <= minuteNow,
                   onOpen: onSession == null
                       ? null
-                      : () => onSession!(session.practice),
+                      : () => onSession!(session, false),
+                  onLog: onSession == null
+                      ? null
+                      : () => onSession!(session, true),
                   onEntries: () => onPracticeEntries(session.practice),
                 ),
               ),
@@ -526,9 +618,7 @@ class TodayScreen extends StatelessWidget {
               if (groups.length > 1)
                 _PracticeSetHeader(
                   key: ValueKey(group.key),
-                  name:
-                      sets[group.key]?.name ??
-                      context.textFor('Мои практики', 'My practices'),
+                  name: context.setTitle(group.key, sets),
                   done: group.value
                       .where((p) => byPractice.containsKey(p.id))
                       .length,
@@ -547,7 +637,8 @@ class TodayScreen extends StatelessWidget {
                       isYesterday: isYesterday,
                       regularity: regularity[practice.id],
                       onEntries: () => onPracticeEntries(practice),
-                      onTimer: !isYesterday && practice.timed
+                      bell: bell(practice),
+                      onTimer: !isYesterday && practice.hasTimer
                           ? () => onTimer(practice)
                           : null,
                       onNew: () => onNew(practice),
@@ -804,6 +895,11 @@ class _PracticeSetHeader extends StatelessWidget {
   }
 }
 
+ButtonStyle _todayActionStyle(ColorScheme colors) => IconButton.styleFrom(
+  foregroundColor: colors.accentInk,
+  side: BorderSide(color: colors.accentInk, width: 1.2),
+);
+
 /// A session on today's schedule: its time in a ring, its name and one
 /// line of state; a ▶ while it is still to be done.
 class _SessionRow extends StatelessWidget {
@@ -813,7 +909,9 @@ class _SessionRow extends StatelessWidget {
     required this.isYesterday,
     required this.due,
     required this.onOpen,
+    required this.onLog,
     required this.onEntries,
+    required this.bell,
   });
 
   final ScheduledSession session;
@@ -821,7 +919,9 @@ class _SessionRow extends StatelessWidget {
   final bool isYesterday;
   final bool due;
   final VoidCallback? onOpen;
+  final VoidCallback? onLog;
   final VoidCallback onEntries;
+  final Widget? bell;
 
   @override
   Widget build(BuildContext context) {
@@ -833,12 +933,18 @@ class _SessionRow extends StatelessWidget {
       done: done,
       due: due && !done,
     );
-    final planned = session.practice.totalSeconds ~/ 60;
+    final practice = session.practice;
+    final planned = practice.totalSeconds ~/ 60;
+    final canStart = !isYesterday && practice.hasTimer;
     final spent = entries.fold(0, (sum, e) => sum + (e.durationMinutes ?? 0));
     final status = done
-        ? context.minutesText(spent)
+        ? spent == 0
+              ? context.textFor('Выполнено', 'Done')
+              : context.minutesText(spent)
         : isYesterday
         ? context.textFor('пропущено', 'missed')
+        : practice.reminder != null
+        ? context.timerDescription(practice)
         : due
         ? [
             context.textFor('пора', 'time now'),
@@ -846,7 +952,11 @@ class _SessionRow extends StatelessWidget {
           ].join(' · ')
         : planned > 0
         ? context.minutesText(planned)
-        : context.textFor('по готовности', 'until done');
+        : practice.isComposite
+        ? context.textFor('по готовности', 'until done')
+        : practice.hasTimer
+        ? context.textFor('С таймером', 'Timed practice')
+        : context.textFor('Без таймера', 'No timer');
     final statusColor = done
         ? colors.secondary
         : due || isYesterday
@@ -855,7 +965,11 @@ class _SessionRow extends StatelessWidget {
     return Sheet(
       padding: EdgeInsets.zero,
       child: InkWell(
-        onTap: done ? null : onOpen,
+        onTap: done
+            ? null
+            : bell != null
+            ? onLog
+            : onOpen,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(
             Space.m,
@@ -918,41 +1032,32 @@ class _SessionRow extends StatelessWidget {
                   ],
                 ),
               ),
-              if (!done && onOpen != null)
-                isYesterday
-                    ? IconButton.filled(
-                        tooltip: context.textFor(
-                          'Отметить занятие',
-                          'Log the session',
-                        ),
-                        style: IconButton.styleFrom(
-                          backgroundColor: colors.primary,
-                          foregroundColor: colors.onPrimary,
-                        ),
-                        onPressed: onOpen,
-                        icon: const Icon(Icons.add_rounded),
-                      )
-                    : due
-                    ? IconButton.filled(
-                        tooltip: context.textFor(
-                          'Открыть занятие',
-                          'Open session',
-                        ),
-                        style: IconButton.styleFrom(
-                          backgroundColor: colors.primary,
-                          foregroundColor: colors.onPrimary,
-                        ),
-                        onPressed: onOpen,
-                        icon: const Icon(Icons.play_arrow_rounded),
-                      )
-                    : IconButton(
-                        tooltip: context.textFor(
-                          'Открыть занятие',
-                          'Open session',
-                        ),
-                        onPressed: onOpen,
-                        icon: const Icon(Icons.play_arrow_rounded),
-                      ),
+              if (bell != null)
+                bell!
+              else if (!done && canStart && onOpen != null)
+                IconButton(
+                  tooltip: practice.isComposite
+                      ? context.textFor('Открыть занятие', 'Open session')
+                      : context.textFor('Открыть таймер', 'Open timer'),
+                  style: due || !practice.isComposite
+                      ? _todayActionStyle(colors)
+                      : null,
+                  onPressed: onOpen,
+                  icon: const Icon(Icons.play_arrow_rounded),
+                ),
+              if (!done &&
+                  (isYesterday ||
+                      !practice.isComposite ||
+                      !practice.hasTimer) &&
+                  onLog != null)
+                IconButton(
+                  tooltip: practice.isComposite
+                      ? context.textFor('Отметить занятие', 'Log the session')
+                      : context.textFor('Добавить выполнение', 'Log practice'),
+                  style: _todayActionStyle(colors),
+                  onPressed: onLog,
+                  icon: const Icon(Icons.add_rounded),
+                ),
             ],
           ),
         ),
@@ -1027,6 +1132,7 @@ class _PracticeRow extends StatelessWidget {
     required this.isYesterday,
     required this.regularity,
     required this.onEntries,
+    required this.bell,
     required this.onTimer,
     required this.onNew,
   });
@@ -1036,6 +1142,7 @@ class _PracticeRow extends StatelessWidget {
   final bool isYesterday;
   final int? regularity;
   final VoidCallback onEntries;
+  final Widget? bell;
   final VoidCallback? onTimer;
   final VoidCallback onNew;
 
@@ -1051,7 +1158,9 @@ class _PracticeRow extends StatelessWidget {
     final quantity = entries.fold(0, (sum, e) => sum + (e.quantity ?? 0));
     final unit = practice.unitLabel ?? context.textFor('ед.', 'units');
     final status = count == 0
-        ? context.textFor('Не отмечено', 'Not logged yet')
+        ? bell != null
+              ? context.timerDescription(practice)
+              : context.textFor('Не отмечено', 'Not logged yet')
         : [
             context.timesText(count),
             if (minutes > 0) context.minutesText(minutes),
@@ -1109,13 +1218,17 @@ class _PracticeRow extends StatelessWidget {
               ],
             ),
           ),
-          if (onTimer case final onTimer?)
-            IconButton.filled(
+          if (bell != null)
+            bell!
+          else if (onTimer case final onTimer?)
+            IconButton(
+              style: _todayActionStyle(colors),
               tooltip: context.textFor('Открыть таймер', 'Open timer'),
               onPressed: onTimer,
               icon: const Icon(Icons.play_arrow_rounded),
             ),
-          IconButton.filled(
+          IconButton(
+            style: _todayActionStyle(colors),
             tooltip: context.textFor('Добавить выполнение', 'Log practice'),
             onPressed: onNew,
             icon: const Icon(Icons.add_rounded),
