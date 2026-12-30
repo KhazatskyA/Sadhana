@@ -50,6 +50,7 @@ void main() {
 
       await show(null, 0);
       expect(ringPainter(tester, status), isNull);
+      expect(find.byType(PracticeGlyph), findsOneWidget);
       final empty = fill();
       final colors = <Color>[];
       for (var level = 1; level <= 10; level++) {
@@ -82,9 +83,12 @@ void main() {
         expect(colors.skip(start).take(3), everyElement(colors[start]));
       }
       final once = fill();
+      expect(find.text('1'), findsOneWidget);
+      expect(find.byType(DoodleIcon), findsNothing);
       await show(10, 2);
       expect({empty, once, fill()}, hasLength(3));
       expect(find.text('2'), findsOneWidget);
+      expect(find.byType(DoodleIcon), findsNothing);
       final twice = fill();
       await show(10, 12);
       expect(fill(), twice);

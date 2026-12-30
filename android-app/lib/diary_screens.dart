@@ -1307,8 +1307,8 @@ class PracticeStatus extends StatelessWidget {
     final dark = colors.brightness == Brightness.dark;
     final fill = switch (count) {
       0 => colors.surfaceContainerHighest,
-      1 => dark ? const Color(0xFF6E7A3C) : Kraft.olive,
-      _ => dark ? const Color(0xFF506595) : Kraft.indigo,
+      1 => dark ? const Color(0xFF879259) : const Color(0xFF79844D),
+      _ => dark ? const Color(0xFF7184AE) : const Color(0xFF6073A0),
     };
     const chalk = Color(0xFFFFF8EE);
     return Tooltip(
@@ -1360,30 +1360,18 @@ class PracticeStatus extends StatelessWidget {
                           ? colors.onSecondaryContainer
                           : colors.onSurfaceVariant,
                     ),
-                    1 => const DoodleIcon(Doodle.check, size: 24, color: chalk),
                     _ => Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 2),
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const DoodleIcon(
-                              Doodle.check,
-                              size: 14,
-                              color: chalk,
-                            ),
-                            const SizedBox(width: 1),
-                            Text(
-                              '$count',
-                              style: const TextStyle(
-                                color: chalk,
-                                fontSize: 18,
-                                fontWeight: FontWeight.w700,
-                                height: 1,
-                              ),
-                            ),
-                          ],
+                        child: Text(
+                          '$count',
+                          style: const TextStyle(
+                            color: chalk,
+                            fontSize: 20,
+                            fontWeight: FontWeight.w700,
+                            height: 1,
+                          ),
                         ),
                       ),
                     ),
